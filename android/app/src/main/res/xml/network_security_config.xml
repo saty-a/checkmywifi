@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Cleartext is denied for every host by default. -->
+    <base-config cleartextTrafficPermitted="false" />
+
+    <!-- The captive-portal probe in NetworkProbeService must be plain http://:
+         a portal cannot intercept https:// without raising a certificate
+         error, so an https probe would hide exactly what it exists to detect.
+         Only that one probe host is exempt. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">connectivitycheck.gstatic.com</domain>
+    </domain-config>
+</network-security-config>

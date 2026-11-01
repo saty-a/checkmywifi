@@ -1,0 +1,63 @@
+name: checkmywifi
+description: "SpotSafe — WiFi Security Analyzer"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management
+  flutter_bloc: ^8.1.6
+  equatable: ^2.0.5
+
+  # Dependency injection
+  get_it: ^7.7.0
+  injectable: ^2.5.0
+
+  # Functional programming
+  dartz: ^0.10.1
+
+  # Navigation
+  go_router: ^13.2.0
+
+  # Local persistence
+  shared_preferences: ^2.3.2
+
+  # WiFi information
+  network_info_plus: ^5.0.3
+
+  # Runtime permission requests
+  permission_handler: ^11.3.1
+
+  # WiFi network scanning (nearby access points)
+  wifi_scan: ^0.4.1
+
+  # Fonts
+  google_fonts: ^6.2.1
+
+  # HTTP checks
+  http: ^1.2.2
+
+  # Icons
+  cupertino_icons: ^1.0.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+  # Code generation — only injectable's generator is used; models are written
+  # by hand, so freezed and json_serializable were removed.
+  build_runner: ^2.4.13
+  injectable_generator: ^2.6.2
+
+  # Testing
+  bloc_test: ^9.1.7
+  mocktail: ^1.0.4
+
+flutter:
+  uses-material-design: true
