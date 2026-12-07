@@ -37,10 +37,14 @@ class _DashboardPageState extends State<DashboardPage> {
     // scan here re-ran on every return to the Home tab and wrote a history
     // entry for navigation rather than for a measurement.
     //
-    // The permission prompt now lives in the bloc, so every screen can offer
-    // one — and a refusal narrows the scan instead of cancelling it.
+    // The first scan only reads the permission state; it never prompts.
+    // Onboarding has already asked, and asking again on every cold start
+    // re-prompted users who had just refused or chosen to continue without
+    // it — and on Android 11+ a second refusal is permanent, leaving only
+    // the system settings. A refusal narrows the scan instead of cancelling
+    // it, and the PermissionNotice button is where the prompt lives.
     if (context.read<WifiScanBloc>().state is WifiScanInitial) {
-      context.read<WifiScanBloc>().add(const WifiScanPermissionRequested());
+      context.read<WifiScanBloc>().add(const WifiScanStarted());
     }
   }
 

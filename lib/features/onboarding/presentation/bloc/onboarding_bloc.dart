@@ -61,8 +61,9 @@ class OnboardingBloc extends Bloc<OnboardingEvent, OnboardingState> {
   /// "Continue Without It" on the permission step.
   ///
   /// Marks onboarding as seen and nothing else. No permission result is
-  /// recorded, because none was obtained — the dashboard asks for itself on
-  /// first scan and renders its permission screen when the answer is no.
+  /// recorded, because none was obtained — the scan screens read the live
+  /// permission state themselves and say what is missing when the answer is
+  /// no.
   Future<void> _onSkipped(
       OnboardingSkipped event, Emitter<OnboardingState> emit) async {
     await _prefs.setBool(_kOnboardingCompleteKey, true);

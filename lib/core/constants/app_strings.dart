@@ -42,36 +42,57 @@ abstract final class AppStrings {
       'Captive Portal · DNS · Certificate · Latency · VPN';
 
   static const String onboarding4Title = 'One Permission Needed';
+  /// Precise on both platforms: Android 12+ offers "Approximate" too, and
+  /// approximate location releases neither the network name nor scan results.
   static const String onboarding4Body =
-      'Android only releases the network name and the access point’s '
-      'security settings to apps with location access. SpotSafe uses it for '
-      'nothing else — no location is stored, and nothing leaves your device.';
+      'Android and iPhone release the Wi-Fi network’s name and details only '
+      'to apps with precise location access. SpotSafe uses it for nothing '
+      'else: your location is never read or stored.';
   static const String onboarding4Grant = 'Allow Location Access';
-  static const String onboarding4Granted =
-      'Location access granted — SpotSafe can read the network’s real '
-      'security settings.';
 
-  /// True of the app: the five network probes need no permission, so they run
-  /// either way and only the two radio-derived checks report unavailable.
+  /// On Android "granted" already means precise, because the step reads the
+  /// status back after the prompt. iPhone reports "granted" for approximate
+  /// location as well, so the copy says what the phone needs there.
+  static const String onboarding4Granted =
+      'Location access granted. Your phone now shares the Wi-Fi network’s '
+      'name and details with SpotSafe (on iPhone, only with Precise Location '
+      'on).';
+
+  /// True of the app: the network probes need no permission, so they run
+  /// either way. Android 12+ still reports the security type without it;
+  /// older Android and iPhone do not. "Precise" because choosing Approximate
+  /// on Android lands here too. The evil-twin check is named as Android's:
+  /// iPhone never runs it, so it is not something this choice takes away
+  /// there.
   static const String onboarding4Denied =
-      'Location access denied. SpotSafe will still run its network checks, but '
-      'the security type, the cipher and the evil-twin check will be reported '
-      'as unavailable.';
+      'Precise location was not granted. SpotSafe will still run its network '
+      'checks, but the network name will be unavailable, and on iPhone and '
+      'older Android the security type too. On Android, the evil-twin check '
+      'will not run either.';
   static const String onboarding4Permanently =
       'Location access is blocked for SpotSafe. Open system settings to allow '
-      'it.';
+      'it, with Precise Location on.';
+
+  /// The location service is a device-wide switch no app can flip, so the
+  /// step says where it lives instead of offering a prompt that cannot help.
+  static const String onboarding4ServiceOff =
+      'Location is switched off on this device. Turn it on in the system '
+      'settings, then come back here: SpotSafe cannot switch it on for you.';
   static const String onboarding4OpenSettings = 'Open Settings';
   static const String onboarding4Continue = 'Continue Without It';
   static const String onboarding4WhyTitle = 'Why location?';
   static const String onboarding4WhyBody =
-      'It is Android’s gate on Wi-Fi scanning, not a request for where '
-      'you are.';
+      'It is how Android and iOS gate Wi-Fi details, not a request for '
+      'where you are.';
 
   // ── Permissions (shared by every screen that can show the shortfall) ──────
-  static const String permissionTitle = 'Location access needed';
+  /// "Precise", not just "location": on Android 12+ a user who allowed
+  /// Approximate is still refused the network name and scan results, and a
+  /// title saying only "location" reads to them as already done.
+  static const String permissionTitle = 'Precise location needed';
   static const String permissionBody =
-      'Android will not disclose the Wi-Fi network name or its security '
-      'settings without location permission.';
+      'Your phone releases the Wi-Fi network’s name and details only to apps '
+      'with precise location access.';
   static const String permissionGrant = 'Grant Permission';
   static const String permissionOpenSettings = 'Open Settings';
 
@@ -84,18 +105,32 @@ abstract final class AppStrings {
 
   /// Permission display names, kept here rather than in the pages so the two
   /// screens that show them cannot word the same permission differently.
-  static const String permissionNameLocation = 'Location';
-  static const String permissionNameNearbyWifi = 'Nearby Wi-Fi devices';
+  static const String permissionNameLocation = 'Precise location';
 
-  /// e.g. "Location is blocked for SpotSafe. …".
-  static String permissionBlockedBody(String names) =>
-      '$names is blocked for SpotSafe. Only the system settings page can '
-      'allow it again. Every check that does not need the radio still ran.';
+  /// What a missing location grant costs, per platform. iPhone never gives
+  /// any app the cipher or the nearby access points, so its version names
+  /// only what the permission unlocks there instead of promising the rest.
+  static const String permissionImpactAndroid =
+      'Without it, the network name, the cipher and the evil-twin check are '
+      'unavailable, and on older Android the security type too.';
+  static const String permissionImpactIos =
+      'Without it, iPhone hides the network name and its security type.';
 
-  /// e.g. "Location was not granted. …".
-  static String permissionDeniedBody(String names) =>
-      '$names was not granted, so the security type, the cipher and the '
-      'evil-twin check are reported as unavailable. Every other check ran.';
+  /// Appended to the impact only beside a scan result. Under a failed or
+  /// unstarted scan it would claim checks that never ran.
+  static const String permissionChecksStillRan =
+      'The network checks still ran.';
+
+  /// e.g. "Precise location is blocked for SpotSafe. …". [count] picks the
+  /// verb, so a list of names never reads "… and … is blocked".
+  static String permissionBlockedBody(String names, int count, String impact) =>
+      '$names ${count == 1 ? 'is' : 'are'} blocked for SpotSafe. Only the '
+      'system settings page can allow ${count == 1 ? 'it' : 'them'} again. '
+      '$impact';
+
+  /// e.g. "Precise location was not granted. …".
+  static String permissionDeniedBody(String names, int count, String impact) =>
+      '$names ${count == 1 ? 'was' : 'were'} not granted. $impact';
 
   // ── Dashboard ─────────────────────────────────────────────────────────────
   static const String dashboardScanAgain = 'Scan Again';
@@ -272,11 +307,38 @@ abstract final class AppStrings {
   static const String nearbyRefresh = 'Rescan';
   static const String nearbyScanning = 'Scanning for networks…';
   static const String nearbyEmpty = 'No access points found in range.';
-  static const String nearbyUnsupported =
-      'Wi-Fi scanning is unavailable here: Apple does not allow it on iPhone, '
-      'and on Android it needs location services switched on.';
+
+  // One message per reason the list cannot be shown, because each one needs a
+  // different fix. A single "needs location services" line used to blame the
+  // location switch for an iPhone, a refusal and a failed scan alike.
+  static const String nearbyNotOnIphone =
+      'Apple does not let iPhone apps list nearby Wi-Fi networks, so this list '
+      'is available on Android only.';
+  static const String nearbyNotSupported =
+      'This device does not support Wi-Fi scanning.';
+  static const String nearbyServiceOff =
+      'Location is switched off on this device, and Android lists nearby '
+      'networks only while it is on. Turn it on in the system settings.';
   static const String nearbyPermissionDenied =
-      'Location access is needed to list nearby networks.';
+      'Listing nearby networks needs precise location access. Your location '
+      'itself is never read or stored.';
+  static const String nearbyPermissionBlocked =
+      'Location access is blocked for SpotSafe. Allow it in the system '
+      'settings, with precise location on, to list nearby networks.';
+  static const String nearbyPreciseRequired =
+      'SpotSafe has approximate location only, and Android lists nearby '
+      'networks only with precise location. Turn it on in the system settings.';
+  static const String nearbyStartFailed =
+      'Wi-Fi scanning could not start on this device.';
+  static const String nearbyScanFailed =
+      'The scan could not start. Try again in a moment.';
+
+  /// startScan() answers false without saying why. Throttling is the usual
+  /// cause, so it is named as likely rather than certain.
+  static const String nearbyScanThrottled =
+      'Android did not start a new scan. It allows an app 4 scans every 2 '
+      'minutes, so the limit may have been reached. Showing the last results '
+      'the system had; try again in a moment.';
   static const String nearbySecurityUnknown = 'Unknown';
   static const String nearbyHiddenNetwork = '(Hidden network)';
 
@@ -344,6 +406,12 @@ abstract final class AppStrings {
 
   /// e.g. "Updated 14:03:27".
   static String nearbyUpdatedAt(String time) => 'Updated $time';
+
+  /// e.g. "The scan did not report back within 10 seconds. …". The number
+  /// comes from the page's own timeout, so the copy cannot drift from it.
+  static String nearbyScanTimedOut(int seconds) =>
+      'The scan did not report back within $seconds seconds. Showing the last '
+      'results the system had; try again in a moment.';
 
   /// Trend wording in score points, which is what was actually measured — not
   /// a percentage of anything.

@@ -5,11 +5,95 @@ import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:wifi_scan/wifi_scan.dart';
 
+import '../../../../core/config/injection_modules/service_locator.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../domain/entities/scan_permission.dart';
 import '../../domain/entities/wifi_info.dart';
+import '../../domain/repositories/scan_permission_gate.dart';
 import '../../domain/wifi_capability_parser.dart';
 import '../security_tier_palette.dart';
+
+/// How long a scan Android accepted may stay silent before the spinner is
+/// released. Results normally arrive within a few seconds; a scan that was
+/// accepted but never reported back used to keep the Rescan button disabled
+/// until the page was closed.
+const _kScanReportTimeout = Duration(seconds: 10);
+
+/// Why the nearby list cannot be shown.
+///
+/// One value per distinct fix, so the page can say what is actually wrong. A
+/// single "needs location services" message used to cover an iPhone, a
+/// refused permission and a failed scan alike, and blamed the location switch
+/// for all three.
+enum NearbyBlocker {
+  /// Apple gives no app a list of nearby access points.
+  notOnIphone,
+
+  /// The plugin reports that this device cannot scan at all.
+  notSupported,
+
+  /// The location service, a device-wide switch, is off.
+  serviceOff,
+
+  /// Location is not granted yet, and the system prompt can still be shown.
+  permissionRequired,
+
+  /// Location was refused for good; only the system settings can undo it.
+  permissionBlocked,
+
+  /// Only approximate location is granted, and Android scans need precise.
+  preciseRequired,
+
+  /// Android refused to start a scan without saying why.
+  scanFailed;
+
+  /// The blocker behind a permission answer, or null when it was granted.
+  static NearbyBlocker? fromPermission(ScanPermission permission) {
+    if (permission.granted) return null;
+    return switch (permission.problem) {
+      ScanPermissionProblem.serviceOff => serviceOff,
+      ScanPermissionProblem.permanentlyDenied => permissionBlocked,
+      ScanPermissionProblem.denied || null => permissionRequired,
+    };
+  }
+
+  /// The blocker behind `canStartScan`, or null when a scan may start.
+  static NearbyBlocker? fromCanStartScan(CanStartScan can) => switch (can) {
+        CanStartScan.yes => null,
+        CanStartScan.notSupported => notSupported,
+        CanStartScan.noLocationPermissionRequired => permissionRequired,
+        CanStartScan.noLocationPermissionDenied => permissionBlocked,
+        CanStartScan.noLocationPermissionUpgradeAccuracy => preciseRequired,
+        CanStartScan.noLocationServiceDisabled => serviceOff,
+        CanStartScan.failed => scanFailed,
+      };
+
+  /// The blocker behind `canGetScannedResults`, or null when the results may
+  /// be read.
+  static NearbyBlocker? fromCanGetScannedResults(CanGetScannedResults can) =>
+      switch (can) {
+        CanGetScannedResults.yes => null,
+        CanGetScannedResults.notSupported => notSupported,
+        CanGetScannedResults.noLocationPermissionRequired =>
+          permissionRequired,
+        CanGetScannedResults.noLocationPermissionDenied => permissionBlocked,
+        CanGetScannedResults.noLocationPermissionUpgradeAccuracy =>
+          preciseRequired,
+        CanGetScannedResults.noLocationServiceDisabled => serviceOff,
+      };
+
+  /// What the page tells the user for this blocker.
+  String get message => switch (this) {
+        notOnIphone => AppStrings.nearbyNotOnIphone,
+        notSupported => AppStrings.nearbyNotSupported,
+        serviceOff => AppStrings.nearbyServiceOff,
+        permissionRequired => AppStrings.nearbyPermissionDenied,
+        permissionBlocked => AppStrings.nearbyPermissionBlocked,
+        preciseRequired => AppStrings.nearbyPreciseRequired,
+        scanFailed => AppStrings.nearbyScanFailed,
+      };
+}
 
 class NearbyPage extends StatefulWidget {
   const NearbyPage({super.key});
@@ -18,106 +102,217 @@ class NearbyPage extends StatefulWidget {
   State<NearbyPage> createState() => _NearbyPageState();
 }
 
-class _NearbyPageState extends State<NearbyPage> {
+class _NearbyPageState extends State<NearbyPage> with WidgetsBindingObserver {
+  /// The same gate the scan uses, so this page and the dashboard cannot
+  /// disagree about whether access was granted.
+  final ScanPermissionGate _permissions = sl<ScanPermissionGate>();
+
   _ViewState _state = const _Loading();
   StreamSubscription<List<WiFiAccessPoint>>? _sub;
+
+  /// When the results stream last delivered while this page listened. The
+  /// system's cache holds that same delivery, so it stays true for cached
+  /// results; it is null until a delivery has actually arrived.
   DateTime? _lastUpdated;
   bool _isRefreshing = false;
+
+  /// Why the list on screen is not the result of the scan just asked for.
+  String? _notice;
+
+  Timer? _scanTimeout;
+
+  /// True while an access check or the permission prompt is in flight. The
+  /// prompt pauses and resumes the app, and the resume must not start a
+  /// second check on top of the first.
+  bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    _startRealtime();
+    WidgetsBinding.instance.addObserver(this);
+    _start();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _scanTimeout?.cancel();
     _sub?.cancel();
     super.dispose();
   }
 
-  Future<bool> _requestPermissions() async {
-    final permissions = <Permission>[Permission.locationWhenInUse];
-    if (Platform.isAndroid) permissions.add(Permission.nearbyWifiDevices);
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back from the system settings, the user may have granted access
+    // or switched location on. Re-check rather than keep the old message up.
+    if (state == AppLifecycleState.resumed && _state is _Blocked) _start();
+  }
 
-    for (final p in permissions) {
-      if (await p.isPermanentlyDenied) {
-        if (mounted) setState(() => _state = const _PermissionDenied());
-        return false;
+  /// Checks access and, when nothing blocks the radio, starts listening.
+  ///
+  /// [prompt] is true only for the "Grant Permission" button. Mounting and
+  /// resuming read the permission without asking, so opening this page never
+  /// throws a dialog at the user, and a refusal is not asked again until they
+  /// choose to.
+  Future<void> _start({bool prompt = false}) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      final blocker = await _accessBlocker(prompt: prompt);
+      if (!mounted) return;
+      if (blocker != null) {
+        setState(() => _state = _Blocked(blocker));
+        return;
       }
+      setState(() => _state = const _Loading());
+      await _startRealtime();
+    } catch (_) {
+      // A platform error (no activity, plugin missing) is not a refusal and
+      // not an empty sky: say scanning could not start, and offer Retry.
+      if (mounted) setState(() => _state = const _Failed());
+    } finally {
+      _busy = false;
     }
+  }
 
-    final statuses = await permissions.request();
-    if (!mounted) return false;
+  /// What stands between this page and the radio, or null when nothing does.
+  Future<NearbyBlocker?> _accessBlocker({required bool prompt}) async {
+    // Answered before the permission system is touched: Apple lets no app
+    // list nearby access points, so a location prompt could never lead to one.
+    if (Platform.isIOS) return NearbyBlocker.notOnIphone;
+    if (!Platform.isAndroid) return NearbyBlocker.notSupported;
 
-    final allGranted =
-        statuses.values.every((s) => s.isGranted || s.isLimited);
-    if (!allGranted) {
-      setState(() => _state = const _PermissionDenied());
-      return false;
-    }
-    return true;
+    final permission =
+        prompt ? await _permissions.request() : await _permissions.read();
+    final refused = NearbyBlocker.fromPermission(permission);
+    if (refused != null) return refused;
+
+    // askPermissions is off everywhere: the gate owns the prompt, and letting
+    // the plugin ask as well would put a second dialog in front of the user.
+    return NearbyBlocker.fromCanGetScannedResults(
+      await WiFiScan.instance.canGetScannedResults(askPermissions: false),
+    );
   }
 
   Future<void> _startRealtime() async {
-    final hasPermission = await _requestPermissions();
-    if (!hasPermission || !mounted) return;
-
-    // Verify we can get scanned results before subscribing to the stream
-    final canGet = await WiFiScan.instance.canGetScannedResults();
+    await _sub?.cancel();
     if (!mounted) return;
-    if (canGet != CanGetScannedResults.yes) {
-      setState(() => _state = const _ScanUnsupported());
-      return;
-    }
-
-    // Subscribe to the live stream — fires whenever Android has new scan results
+    // The stream fires whenever Android has new scan results, including scans
+    // the system or another app asked for.
     _sub = WiFiScan.instance.onScannedResultsAvailable.listen(
-      (aps) {
-        if (!mounted) return;
-        aps.sort((a, b) => b.level.compareTo(a.level));
-        setState(() {
-          _state = _Loaded(networks: aps);
-          _lastUpdated = DateTime.now();
-          _isRefreshing = false;
-        });
-      },
-      onError: (_) {
-        if (mounted) setState(() => _isRefreshing = false);
-      },
+      _onResults,
+      onError: (Object _) => _onScanFailed(),
     );
-
-    // Trigger the first scan immediately
     await _triggerScan();
   }
 
-  Future<void> _triggerScan() async {
+  void _onResults(List<WiFiAccessPoint> aps) {
+    _scanTimeout?.cancel();
     if (!mounted) return;
-    final canScan = await WiFiScan.instance.canStartScan();
-    if (!mounted) return;
+    setState(() {
+      _state = _Loaded(networks: _sortedByLevel(aps));
+      _lastUpdated = DateTime.now();
+      _isRefreshing = false;
+      _notice = null;
+    });
+  }
 
-    if (canScan == CanStartScan.yes) {
-      if (_state is _Loaded) {
-        setState(() => _isRefreshing = true);
+  Future<void> _triggerScan() async {
+    if (!mounted || _isRefreshing) return;
+    try {
+      final blocker = NearbyBlocker.fromCanStartScan(
+        await WiFiScan.instance.canStartScan(askPermissions: false),
+      );
+      if (!mounted) return;
+      if (blocker != null) {
+        // Access changed since the list loaded, e.g. location was switched
+        // off. Saying so beats a refresh that can never finish.
+        setState(() => _state = _Blocked(blocker));
+        return;
       }
-      await WiFiScan.instance.startScan();
-    } else {
-      // Throttled — fetch cached results directly
-      final canGet = await WiFiScan.instance.canGetScannedResults();
-      if (canGet == CanGetScannedResults.yes) {
-        final results = await WiFiScan.instance.getScannedResults();
-        if (!mounted) return;
-        results.sort((a, b) => b.level.compareTo(a.level));
-        setState(() {
-          _state = _Loaded(networks: results);
-          _lastUpdated = DateTime.now();
-          _isRefreshing = false;
-        });
+
+      setState(() => _isRefreshing = true);
+      final started = await WiFiScan.instance.startScan();
+      if (!mounted) return;
+      if (!started) {
+        // A refused scan sends nothing on the stream, so waiting for one
+        // would spin forever. Show what the system last saw, and say why.
+        await _showCachedResults(AppStrings.nearbyScanThrottled);
+        return;
       }
+      _scanTimeout?.cancel();
+      _scanTimeout = Timer(_kScanReportTimeout, _onScanTimeout);
+    } catch (_) {
+      _onScanFailed();
     }
   }
 
+  void _onScanTimeout() {
+    if (!mounted || !_isRefreshing) return;
+    unawaited(_showCachedResults(
+      AppStrings.nearbyScanTimedOut(_kScanReportTimeout.inSeconds),
+    ));
+  }
+
+  /// Replaces the list with the system's cached results when no fresh scan
+  /// is coming, and keeps [notice] up to say so. [_lastUpdated] is left alone:
+  /// the cache holds the last delivery this page already stamped, and before
+  /// any delivery its age is unknown, so no time is invented for it.
+  Future<void> _showCachedResults(String notice) async {
+    _scanTimeout?.cancel();
+    try {
+      final blocker = NearbyBlocker.fromCanGetScannedResults(
+        await WiFiScan.instance.canGetScannedResults(askPermissions: false),
+      );
+      if (!mounted) return;
+      if (blocker != null) {
+        setState(() {
+          _isRefreshing = false;
+          _state = _Blocked(blocker);
+        });
+        return;
+      }
+      final cached = _sortedByLevel(await WiFiScan.instance.getScannedResults());
+      if (!mounted) return;
+      setState(() {
+        _isRefreshing = false;
+        _state = _Loaded(networks: cached);
+        _notice = notice;
+      });
+    } catch (_) {
+      _onScanFailed();
+    }
+  }
+
+  /// A scan that could not start or failed on the stream. With a list on
+  /// screen the list stays and a notice says the refresh failed; with nothing
+  /// to show yet the page says scanning could not start.
+  void _onScanFailed() {
+    _scanTimeout?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _isRefreshing = false;
+      if (_state is _Loaded) {
+        _notice = AppStrings.nearbyScanFailed;
+      } else {
+        _state = const _Failed();
+      }
+    });
+  }
+
+  void _retry() {
+    if (_busy) return;
+    setState(() {
+      _state = const _Loading();
+      _notice = null;
+    });
+    _start();
+  }
+
   Future<void> _manualRescan() => _triggerScan();
+
+  static List<WiFiAccessPoint> _sortedByLevel(List<WiFiAccessPoint> aps) =>
+      [...aps]..sort((a, b) => b.level.compareTo(a.level));
 
   String get _updatedLabel {
     if (_lastUpdated == null) return '';
@@ -178,14 +373,23 @@ class _NearbyPageState extends State<NearbyPage> {
                       ],
                     ),
                   ),
-                _PermissionDenied() =>
-                  _PermissionDeniedView(onOpenSettings: openAppSettings),
-                _ScanUnsupported() => _UnsupportedView(onRetry: _startRealtime),
-                _Loaded(:final networks) when networks.isEmpty =>
-                  _EmptyView(onRescan: _manualRescan),
+                _Blocked(:final blocker) => _BlockedView(
+                    blocker: blocker,
+                    onGrant: () => _start(prompt: true),
+                    onRetry: _retry,
+                  ),
+                _Failed() => _FailedView(onRetry: _retry),
+                // An empty list after a refused or silent scan is the
+                // system's cache, not a measured empty sky, so the notice is
+                // shown instead of "No access points found in range".
+                _Loaded(:final networks) when networks.isEmpty => _EmptyView(
+                    message: _notice ?? AppStrings.nearbyEmpty,
+                    onRescan: _manualRescan,
+                  ),
                 _Loaded(:final networks) => _NetworkListView(
                     networks: networks,
                     updatedAt: _updatedLabel,
+                    notice: _notice,
                     onRescan: _manualRescan,
                   ),
               },
@@ -207,12 +411,14 @@ final class _Loading extends _ViewState {
   const _Loading();
 }
 
-final class _PermissionDenied extends _ViewState {
-  const _PermissionDenied();
+final class _Blocked extends _ViewState {
+  const _Blocked(this.blocker);
+  final NearbyBlocker blocker;
 }
 
-final class _ScanUnsupported extends _ViewState {
-  const _ScanUnsupported();
+/// Scanning could not start because of a platform error, not a refusal.
+final class _Failed extends _ViewState {
+  const _Failed();
 }
 
 final class _Loaded extends _ViewState {
@@ -226,11 +432,13 @@ class _NetworkListView extends StatelessWidget {
   const _NetworkListView({
     required this.networks,
     required this.updatedAt,
+    required this.notice,
     required this.onRescan,
   });
 
   final List<WiFiAccessPoint> networks;
   final String updatedAt;
+  final String? notice;
   final VoidCallback onRescan;
 
   @override
@@ -241,7 +449,7 @@ class _NetworkListView extends StatelessWidget {
       separatorBuilder: (_, i) => i == 0 ? const SizedBox(height: 12) : const SizedBox(height: 8),
       itemBuilder: (context, i) {
         if (i == 0) {
-          return Row(
+          final header = Row(
             children: [
               Text(
                 AppStrings.nearbyFoundCount(networks.length),
@@ -259,9 +467,47 @@ class _NetworkListView extends StatelessWidget {
                 ),
             ],
           );
+          final text = notice;
+          if (text == null) return header;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              header,
+              const SizedBox(height: 8),
+              _NoticeLine(text: text),
+            ],
+          );
         }
         return _NetworkTile(ap: networks[i - 1]);
       },
+    );
+  }
+}
+
+/// Says why the list on screen is not from the scan just asked for. It is
+/// about the scan itself, never about any network's security.
+class _NoticeLine extends StatelessWidget {
+  const _NoticeLine({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.info_outline_rounded,
+            color: AppColors.riskyAmber, size: 16),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: AppColors.riskyAmber,
+                ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -445,35 +691,82 @@ class _BarsPainter extends CustomPainter {
       old.bars != bars || old.color != color;
 }
 
+
 // ── Edge case views ───────────────────────────────────────────────────────────
 
-class _PermissionDeniedView extends StatelessWidget {
-  const _PermissionDeniedView({required this.onOpenSettings});
+/// One message per [NearbyBlocker], with the one action that can clear it,
+/// and none where nothing in the app can.
+class _BlockedView extends StatelessWidget {
+  const _BlockedView({
+    required this.blocker,
+    required this.onGrant,
+    required this.onRetry,
+  });
 
-  final Future<bool> Function() onOpenSettings;
+  final NearbyBlocker blocker;
+  final VoidCallback onGrant;
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
+    final (icon, color) = switch (blocker) {
+      NearbyBlocker.notOnIphone ||
+      NearbyBlocker.notSupported =>
+        (Icons.wifi_off_rounded, AppColors.textSecondary),
+      NearbyBlocker.serviceOff => (
+          Icons.location_disabled_rounded,
+          AppColors.riskyAmber,
+        ),
+      NearbyBlocker.permissionRequired ||
+      NearbyBlocker.preciseRequired =>
+        (Icons.location_off_rounded, AppColors.riskyAmber),
+      NearbyBlocker.permissionBlocked => (
+          Icons.location_off_rounded,
+          AppColors.dangerRed,
+        ),
+      NearbyBlocker.scanFailed => (Icons.wifi_off_rounded, AppColors.dangerRed),
+    };
+
+    final action = switch (blocker) {
+      NearbyBlocker.notOnIphone || NearbyBlocker.notSupported => null,
+      NearbyBlocker.permissionRequired => ElevatedButton.icon(
+          onPressed: onGrant,
+          icon: const Icon(Icons.lock_open_rounded),
+          label: const Text(AppStrings.permissionGrant),
+        ),
+      // Only the system settings page can reverse a permanent refusal or
+      // turn approximate location into precise.
+      NearbyBlocker.permissionBlocked ||
+      NearbyBlocker.preciseRequired =>
+        ElevatedButton.icon(
+          onPressed: openAppSettings,
+          icon: const Icon(Icons.settings_rounded),
+          label: const Text(AppStrings.permissionOpenSettings),
+        ),
+      NearbyBlocker.serviceOff || NearbyBlocker.scanFailed => ElevatedButton.icon(
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh_rounded),
+          label: const Text(AppStrings.retry),
+        ),
+    };
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.location_off_rounded,
-                color: AppColors.dangerRed, size: 56),
+            Icon(icon, color: color, size: 56),
             const SizedBox(height: 16),
             Text(
-              AppStrings.nearbyPermissionDenied,
+              blocker.message,
               style: Theme.of(context).textTheme.bodyMedium,
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 24),
-            ElevatedButton.icon(
-              onPressed: () => onOpenSettings(),
-              icon: const Icon(Icons.settings_rounded),
-              label: const Text(AppStrings.permissionOpenSettings),
-            ),
+            if (action != null) ...[
+              const SizedBox(height: 24),
+              action,
+            ],
           ],
         ),
       ),
@@ -481,8 +774,8 @@ class _PermissionDeniedView extends StatelessWidget {
   }
 }
 
-class _UnsupportedView extends StatelessWidget {
-  const _UnsupportedView({required this.onRetry});
+class _FailedView extends StatelessWidget {
+  const _FailedView({required this.onRetry});
 
   final VoidCallback onRetry;
 
@@ -498,7 +791,7 @@ class _UnsupportedView extends StatelessWidget {
                 color: AppColors.dangerRed, size: 56),
             const SizedBox(height: 16),
             Text(
-              AppStrings.nearbyUnsupported,
+              AppStrings.nearbyStartFailed,
               style: Theme.of(context).textTheme.bodyMedium,
               textAlign: TextAlign.center,
             ),
@@ -516,8 +809,9 @@ class _UnsupportedView extends StatelessWidget {
 }
 
 class _EmptyView extends StatelessWidget {
-  const _EmptyView({required this.onRescan});
+  const _EmptyView({required this.message, required this.onRescan});
 
+  final String message;
   final VoidCallback onRescan;
 
   @override
@@ -532,7 +826,7 @@ class _EmptyView extends StatelessWidget {
                 color: AppColors.textSecondary, size: 56),
             const SizedBox(height: 16),
             Text(
-              AppStrings.nearbyEmpty,
+              message,
               style: Theme.of(context).textTheme.bodyMedium,
               textAlign: TextAlign.center,
             ),
