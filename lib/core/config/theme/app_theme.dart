@@ -1,3 +1,6 @@
+// Flutter 3.47 moved CupertinoPageTransitionsBuilder out of the material
+// library's exports; it now lives in cupertino/route.dart only.
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 

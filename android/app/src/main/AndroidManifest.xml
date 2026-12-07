@@ -20,7 +20,7 @@
          cleartext by default, so res/xml/network_security_config.xml keeps
          that default for every host and exempts only the one probe host. -->
     <application
-        android:label="checkmywifi"
+        android:label="SpotSafe"
         android:name="${applicationName}"
         android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher">
