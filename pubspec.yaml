@@ -4,7 +4,13 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.10.7
+  # The TLS check needs Dart 3.13.7 or later (Flutter 3.47.9). From 3.13.0
+  # badCertificateCallback receives the leaf certificate, whose dates the
+  # clock check reads; earlier releases pass the root on iOS. From 3.13.7
+  # dart:io reads Android 14+'s updatable root store; earlier releases trust
+  # a stale root set and can reject valid certificates as interception.
+  # See docs/network-probe-facts/.
+  sdk: ^3.13.7
 
 dependencies:
   flutter:
