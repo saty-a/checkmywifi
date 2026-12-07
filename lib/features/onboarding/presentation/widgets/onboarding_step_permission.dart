@@ -1,58 +1,60 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../core/common/widgets/glass_card.dart';
 import '../../../../core/common/widgets/gradient_button.dart';
+import '../../../../core/config/injection_modules/service_locator.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../wifi_scan/domain/entities/scan_permission.dart';
+import '../../../wifi_scan/domain/repositories/scan_permission_gate.dart';
 import '../bloc/onboarding_bloc.dart';
+import '../permission_step_phase.dart';
 
 /// Onboarding Step 4 — the real location permission ask.
 ///
 /// This step owns its own controls instead of the page-level CTA, because the
 /// label depends on the live permission state: grant, open settings, or
 /// continue without it. Nothing here is decorative — every line of status text
-/// is read back from [permission_handler] after a real request.
+/// is read back from the permission system after a real request.
+///
+/// It asks through the same [ScanPermissionGate] the scan uses, so "granted"
+/// here means exactly what the dashboard will treat as granted. It used to
+/// ask permission_handler directly, for location plus Nearby Wi-Fi devices,
+/// and could say "granted" for approximate location while the scan then
+/// found the radio blocked.
 ///
 /// The permission is read on mount without prompting, re-read whenever the app
 /// is resumed (the user may have changed it in system settings), and requested
 /// only on an explicit tap.
 class OnboardingStepPermission extends StatefulWidget {
-  const OnboardingStepPermission({super.key});
+  const OnboardingStepPermission({super.key, this.gate});
+
+  /// The gate to ask. Null in the app, which uses the registered one; a test
+  /// passes a fake.
+  final ScanPermissionGate? gate;
 
   @override
   State<OnboardingStepPermission> createState() =>
       _OnboardingStepPermissionState();
 }
 
-/// What the OS last told us about the permission. [checking] and [requesting]
-/// are transient; the rest are real answers.
-enum _PermissionPhase {
-  checking,
-  notRequested,
-  requesting,
-  granted,
-  denied,
-  permanentlyDenied,
-}
-
 class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
     with WidgetsBindingObserver {
-  _PermissionPhase _phase = _PermissionPhase.checking;
+  late final ScanPermissionGate _gate =
+      widget.gate ?? sl<ScanPermissionGate>();
+
+  PermissionStepPhase _phase = PermissionStepPhase.checking;
+
+  /// Set once the system prompt has come back on this screen, so a later
+  /// read can tell "refused just now" from "never asked". Android reports
+  /// both as the same plain denial.
+  bool _requested = false;
 
   /// Guards the finish actions so a double tap cannot re-enter navigation
   /// while the router is still handling the first one.
   bool _finishing = false;
-
-  /// The permissions Android gates WiFi details behind. iOS has no
-  /// nearby-devices permission, so the list is location-only there.
-  List<Permission> get _required => <Permission>[
-        Permission.locationWhenInUse,
-        if (Platform.isAndroid) Permission.nearbyWifiDevices,
-      ];
 
   @override
   void initState() {
@@ -69,46 +71,50 @@ class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Coming back from the system settings page: re-read, never assume.
+    // Coming back from the system settings page: re-read, never assume. The
+    // permission dialog itself also pauses and resumes the app, which is why
+    // the read below cannot undo the answer the dialog just gave.
     if (state == AppLifecycleState.resumed) _readStatus();
   }
 
   /// Reads the current status without prompting, so a user who already granted
   /// location on a previous install is not asked again.
   Future<void> _readStatus() async {
-    final status = await Permission.locationWhenInUse.status;
+    final ScanPermission permission;
+    try {
+      permission = await _gate.read();
+    } catch (_) {
+      // No answer is not a refusal. Leave the neutral ask in place rather
+      // than a spinner that never ends or a status the OS never gave.
+      if (mounted && _phase == PermissionStepPhase.checking) {
+        setState(() => _phase = PermissionStepPhase.notRequested);
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
-      if (status.isGranted || status.isLimited || status.isProvisional) {
-        _phase = _PermissionPhase.granted;
-      } else if (status.isPermanentlyDenied || status.isRestricted) {
-        _phase = _PermissionPhase.permanentlyDenied;
-      } else {
-        // Denied here means "not asked yet" on a first run — the OS reports
-        // the same status either way, so the copy stays neutral until a real
-        // request has come back.
-        _phase = _PermissionPhase.notRequested;
-      }
+      _phase = PermissionStepTransitions.afterRead(
+        permission,
+        current: _phase,
+        requested: _requested,
+      );
     });
   }
 
   /// Fires the real system prompt and reports back exactly what came out of it.
   Future<void> _request() async {
-    setState(() => _phase = _PermissionPhase.requesting);
-    final statuses = await _required.request();
+    setState(() => _phase = PermissionStepPhase.requesting);
+    final ScanPermission permission;
+    try {
+      permission = await _gate.request();
+    } catch (_) {
+      // The prompt could not be shown, so there is no answer to report.
+      if (mounted) setState(() => _phase = PermissionStepPhase.notRequested);
+      return;
+    }
     if (!mounted) return;
-
-    final location =
-        statuses[Permission.locationWhenInUse] ?? PermissionStatus.denied;
-    setState(() {
-      if (location.isGranted || location.isLimited) {
-        _phase = _PermissionPhase.granted;
-      } else if (location.isPermanentlyDenied || location.isRestricted) {
-        _phase = _PermissionPhase.permanentlyDenied;
-      } else {
-        _phase = _PermissionPhase.denied;
-      }
-    });
+    _requested = true;
+    setState(() => _phase = PermissionStepTransitions.afterRequest(permission));
   }
 
   void _finish(OnboardingEvent event) {
@@ -117,9 +123,42 @@ class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
     context.read<OnboardingBloc>().add(event);
   }
 
+  /// The status card for a phase, or null while the OS has not answered yet.
+  /// Exhaustive on purpose: a new phase must choose its own copy rather than
+  /// fall through to another phase's.
+  static ({Color color, IconData icon, String text})? _statusOf(
+          PermissionStepPhase phase) =>
+      switch (phase) {
+        PermissionStepPhase.checking ||
+        PermissionStepPhase.notRequested ||
+        PermissionStepPhase.requesting =>
+          null,
+        PermissionStepPhase.granted => (
+            color: AppColors.safeGreen,
+            icon: Icons.verified_user_rounded,
+            text: AppStrings.onboarding4Granted,
+          ),
+        PermissionStepPhase.denied => (
+            color: AppColors.riskyAmber,
+            icon: Icons.info_outline_rounded,
+            text: AppStrings.onboarding4Denied,
+          ),
+        PermissionStepPhase.permanentlyDenied => (
+            color: AppColors.dangerRed,
+            icon: Icons.block_rounded,
+            text: AppStrings.onboarding4Permanently,
+          ),
+        PermissionStepPhase.serviceOff => (
+            color: AppColors.riskyAmber,
+            icon: Icons.location_disabled_rounded,
+            text: AppStrings.onboarding4ServiceOff,
+          ),
+      };
+
   @override
   Widget build(BuildContext context) {
-    final granted = _phase == _PermissionPhase.granted;
+    final granted = _phase == PermissionStepPhase.granted;
+    final status = _statusOf(_phase);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
@@ -145,30 +184,45 @@ class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
 
           // Live result of the real request — only rendered once the OS has
           // actually answered.
-          if (_phase != _PermissionPhase.checking &&
-              _phase != _PermissionPhase.notRequested &&
-              _phase != _PermissionPhase.requesting)
+          if (status != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 20),
-              child: _StatusCard(phase: _phase),
+              child: _StatusCard(
+                color: status.color,
+                icon: status.icon,
+                text: status.text,
+              ),
             ),
 
-          // Primary action follows the state: ask, open settings, or finish.
+          // Primary action follows the state: ask, open settings, re-check,
+          // or finish.
           GradientButton(
             label: switch (_phase) {
-              _PermissionPhase.granted => AppStrings.onboardingGetStarted,
-              _PermissionPhase.permanentlyDenied =>
+              PermissionStepPhase.granted => AppStrings.onboardingGetStarted,
+              PermissionStepPhase.permanentlyDenied =>
                 AppStrings.onboarding4OpenSettings,
-              _ => AppStrings.onboarding4Grant,
+              // No prompt can switch the location service on, so the button
+              // re-checks instead; coming back from settings re-checks too.
+              PermissionStepPhase.serviceOff => AppStrings.retry,
+              PermissionStepPhase.checking ||
+              PermissionStepPhase.notRequested ||
+              PermissionStepPhase.requesting ||
+              PermissionStepPhase.denied =>
+                AppStrings.onboarding4Grant,
             },
             // Null, not an empty closure: while the system prompt is up the
             // button is visibly disabled instead of eating the tap.
             onPressed: switch (_phase) {
-              _PermissionPhase.granted => () =>
+              PermissionStepPhase.granted => () =>
                   _finish(const OnboardingCompleted()),
-              _PermissionPhase.permanentlyDenied => () => openAppSettings(),
-              _PermissionPhase.checking || _PermissionPhase.requesting => null,
-              _ => () => _request(),
+              PermissionStepPhase.permanentlyDenied => () => openAppSettings(),
+              PermissionStepPhase.serviceOff => () => _readStatus(),
+              PermissionStepPhase.checking ||
+              PermissionStepPhase.requesting =>
+                null,
+              PermissionStepPhase.notRequested ||
+              PermissionStepPhase.denied =>
+                () => _request(),
             },
           ),
 
@@ -192,19 +246,23 @@ class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
 class _PermissionBadge extends StatelessWidget {
   const _PermissionBadge({required this.phase});
 
-  final _PermissionPhase phase;
+  final PermissionStepPhase phase;
 
   @override
   Widget build(BuildContext context) {
     final (color, icon) = switch (phase) {
-      _PermissionPhase.granted => (AppColors.safeGreen, Icons.check_rounded),
-      _PermissionPhase.permanentlyDenied => (
+      PermissionStepPhase.granted => (AppColors.safeGreen, Icons.check_rounded),
+      PermissionStepPhase.permanentlyDenied => (
           AppColors.dangerRed,
           Icons.lock_outline_rounded,
         ),
-      _PermissionPhase.denied => (
+      PermissionStepPhase.denied => (
           AppColors.riskyAmber,
           Icons.location_off_rounded,
+        ),
+      PermissionStepPhase.serviceOff => (
+          AppColors.riskyAmber,
+          Icons.location_disabled_rounded,
         ),
       _ => (AppColors.primaryLight, Icons.my_location_rounded),
     };
@@ -223,8 +281,8 @@ class _PermissionBadge extends StatelessWidget {
           ),
         ],
       ),
-      child: phase == _PermissionPhase.requesting ||
-              phase == _PermissionPhase.checking
+      child: phase == PermissionStepPhase.requesting ||
+              phase == PermissionStepPhase.checking
           ? const Center(
               child: SizedBox(
                 width: 28,
@@ -241,30 +299,18 @@ class _PermissionBadge extends StatelessWidget {
 }
 
 class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.phase});
+  const _StatusCard({
+    required this.color,
+    required this.icon,
+    required this.text,
+  });
 
-  final _PermissionPhase phase;
+  final Color color;
+  final IconData icon;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    final (color, icon, text) = switch (phase) {
-      _PermissionPhase.granted => (
-          AppColors.safeGreen,
-          Icons.verified_user_rounded,
-          AppStrings.onboarding4Granted,
-        ),
-      _PermissionPhase.permanentlyDenied => (
-          AppColors.dangerRed,
-          Icons.block_rounded,
-          AppStrings.onboarding4Permanently,
-        ),
-      _ => (
-          AppColors.riskyAmber,
-          Icons.info_outline_rounded,
-          AppStrings.onboarding4Denied,
-        ),
-    };
-
     return GlassCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Row(

@@ -1,10 +1,18 @@
 import 'package:equatable/equatable.dart';
 
-/// The permissions Android gates the radio read behind.
+/// The permissions the radio read is gated behind.
 ///
 /// Named by what they are rather than by how they are labelled, so the display
 /// wording lives in the string table and the domain carries the identity.
-enum ScanPermissionKind { location, nearbyWifiDevices }
+///
+/// Location is the only one, on both platforms. Android's
+/// NEARBY_WIFI_DEVICES (API 33) used to be listed too, but it gates Wi-Fi
+/// Aware, Wi-Fi Direct, RTT and local-only hotspots, not scan results or the
+/// connected network's name: those are gated by location alone, fine
+/// location from Android 10 on. Requiring it also broke every phone on
+/// Android 12 or older, where the permission does not exist and is reported
+/// refused without a dialog.
+enum ScanPermissionKind { location }
 
 /// What is standing between SpotSafe and the radio.
 ///
