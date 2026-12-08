@@ -6,6 +6,7 @@ import 'package:checkmywifi/features/history/domain/usecases/save_scan_result_us
 import 'package:checkmywifi/features/wifi_scan/domain/entities/scan_permission.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/entities/scan_result.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/entities/security_check.dart';
+import 'package:checkmywifi/features/wifi_scan/domain/entities/security_verdict.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/entities/wifi_info.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/repositories/scan_permission_gate.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/usecases/perform_wifi_scan_usecase.dart';
@@ -58,6 +59,10 @@ void main() {
           measuredWeight: 15,
           totalWeight: 100,
           unmeasured: [],
+        ),
+        verdict: const SecurityVerdict(
+          level: VerdictLevel.secure,
+          reasons: [],
         ),
         timestamp: timestamp,
       );
