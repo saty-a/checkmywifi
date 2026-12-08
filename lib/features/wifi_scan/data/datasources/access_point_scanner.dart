@@ -170,17 +170,26 @@ class AccessPointScanner {
     return null;
   }
 
-  /// Lower-cases and unquotes a BSSID, returning null for the redacted literal
-  /// Android emits when it will not disclose the real one.
+  /// Lower-cases and unquotes a BSSID, pads each octet to two digits (iOS
+  /// drops leading zeros, so `a4:2b:b0:1:2:3` must match `a4:2b:b0:01:02:03`),
+  /// and returns null for the redacted literal Android emits when it will not
+  /// disclose the real one.
   static String? normaliseBssid(String? bssid) {
     if (bssid == null) return null;
-    final clean = bssid.replaceAll('"', '').trim().toLowerCase();
+    var clean = bssid.replaceAll('"', '').trim().toLowerCase();
+    final octets = clean.split(':');
+    if (octets.length == 6 &&
+        octets.every((o) => o.isNotEmpty && o.length <= 2)) {
+      clean = octets.map((o) => o.padLeft(2, '0')).join(':');
+    }
     if (clean.isEmpty || clean == _kRedactedBssid) return null;
     return clean;
   }
 
   static ApSnapshot _toSnapshot(WiFiAccessPoint ap) => ApSnapshot(
-        ssid: ap.ssid.replaceAll('"', ''),
+        // ScanResult.SSID is never quoted (only WifiInfo's is), so a quote
+        // here is part of the name and must survive for the name match.
+        ssid: ap.ssid,
         bssid: ap.bssid.toLowerCase(),
         capabilities: ap.capabilities,
         level: ap.level,
