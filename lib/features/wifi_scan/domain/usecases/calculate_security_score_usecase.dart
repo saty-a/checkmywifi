@@ -38,16 +38,35 @@ class ScoreParams {
 ///   than a band. Excluding these was the old "exception reported as a pass"
 ///   defect moved into the arithmetic: a captive portal that blocked the TLS,
 ///   DNS and latency probes used to collapse the denominator and score 75.
-/// - [SecurityCheckStatus.informational] is never scored at all.
+/// - [UnavailableCause.device] — a wrong device clock, say — is excluded the
+///   same way: it describes the phone, not the network.
+/// - [UnavailableCause.notOverWifi] — a probe that went through a VPN or over
+///   mobile data — is excluded too: it tested another path, and the Wi-Fi
+///   neither passed it nor blocked it.
+/// - An unavailable check that names no cause at all is scored like one the
+///   network blocked: zero, and listed in [SecurityScore.blockedByNetwork].
+///   Excluding it would be the reading most favourable to the network, and a
+///   reason nobody recorded cannot earn that.
+/// - [SecurityCheckStatus.informational] is never scored. On a kind that
+///   carries weight it is not a verdict either, so the kind is named in
+///   [SecurityScore.unmeasured] instead of dropping out unseen.
+/// - A check marked [SecurityCheck.ungraded] measured its verdict but not its
+///   grade (iOS "WPA/WPA2/WPA3 Personal"). It is excluded from both sides and
+///   listed in [SecurityScore.ungraded], rather than credited with a grade
+///   that was never read.
+/// - A weightless kind (vpn, proxy) can never move the number, so it can
+///   never make the score partial or inconclusive either, whether it ran,
+///   could not run, or was never emitted.
 ///
 /// Normalising against the weight that counted — rather than against a fixed
 /// base of 100 — is what makes the number mean the same thing on both
 /// platforms. On Android every check runs. On iOS Apple forbids access-point
-/// scanning, so encryption and evil-twin detection are unavailable and
-/// `possible` is 55; the rest are scored out of their own weight instead of a
-/// device with less evidence quietly scoring higher than one with more. When
-/// nothing at all could be weighed there is no score: [SecurityScore.value] is
-/// null, never 100.
+/// scanning, so evil-twin detection is unavailable, and so is encryption
+/// wherever the system does not report the connection's security type; the
+/// rest are scored out of their own weight (55 when both are missing) instead
+/// of a device with less evidence quietly scoring higher than one with more.
+/// When nothing at all could be weighed there is no score:
+/// [SecurityScore.value] is null, never 100.
 ///
 /// ## Weight table (points of the 100 available when everything is measured)
 ///
@@ -60,6 +79,7 @@ class ScoreParams {
 /// | tls            | 15     | all or nothing                                 |
 /// | latency        | 5      | all or nothing (any failure costs all 5)       |
 /// | vpn            | 0      | informational — see below                      |
+/// | proxy          | 0      | informational — it feeds the verdict instead   |
 ///
 /// The VPN check is deliberately weightless. Not running a VPN is not a
 /// vulnerability, so penalising its absence would be another invented verdict;
@@ -81,6 +101,12 @@ class ScoreParams {
 /// - WPA (TKIP), legacy: 0.30
 /// - WEP: 0.10 — broken
 /// - Open, and OWE transition (legacy clients join unencrypted): 0.00
+/// - TKIP still accepted beside a stronger cipher: [tkipPenalty] less, never
+///   below WPA's 0.30 — every client must decrypt broadcast frames, so the
+///   network protects them with TKIP for its legacy clients
+/// - personal (WPA/WPA2/WPA3 Personal, version not disclosed), and an 802.1X
+///   link whose WPA version the system did not report: not graded — the
+///   check passes, is marked ungraded and is excluded from the ratio
 /// - unknown: the check reports itself unavailable instead, so it is excluded
 @lazySingleton
 class CalculateSecurityScoreUseCase
@@ -98,17 +124,41 @@ class CalculateSecurityScoreUseCase
         SecurityCheckKind.tls => 15,
         SecurityCheckKind.latency => 5,
         SecurityCheckKind.vpn => 0,
+        SecurityCheckKind.proxy => 0,
       };
 
-  /// Share of the encryption weight a tier earns. Exhaustive for the same
-  /// reason as [weightOf]; `unknown` returns null, meaning "not gradeable",
-  /// and the data source turns that into an unavailable check.
-  static double? encryptionCreditOf(WifiSecurityTier tier) => switch (tier) {
+  /// Share of the encryption weight a tier earns. Null means "not
+  /// gradeable": for `unknown` the data source reports the check unavailable;
+  /// for `personal` it reports a pass marked ungraded, because the link is
+  /// known to be encrypted.
+  ///
+  /// [tkipOffered] lowers a tier stronger than WPA by [tkipPenalty], never
+  /// below WPA's own credit: the access point still accepts TKIP, so its
+  /// broadcast and multicast frames use it, although this device's own
+  /// traffic does not.
+  static double? encryptionCreditOf(
+    WifiSecurityTier tier, {
+    bool tkipOffered = false,
+  }) {
+    final base = _tierCreditOf(tier);
+    if (base == null || !tkipOffered || base <= _legacyWpaCredit) return base;
+    final reduced = base - tkipPenalty;
+    return reduced < _legacyWpaCredit ? _legacyWpaCredit : reduced;
+  }
+
+  /// What still accepting TKIP costs a tier stronger than WPA.
+  static const tkipPenalty = 0.25;
+
+  /// WPA's own credit: TKIP alone earns no more than this.
+  static const _legacyWpaCredit = 0.30;
+
+  /// The tier table. Exhaustive for the same reason as [weightOf].
+  static double? _tierCreditOf(WifiSecurityTier tier) => switch (tier) {
         WifiSecurityTier.unknown => null,
+        WifiSecurityTier.personal => null,
         WifiSecurityTier.open => 0.0,
         WifiSecurityTier.oweTransition => 0.0,
         WifiSecurityTier.wep => 0.10,
-        WifiSecurityTier.personal => null,
         WifiSecurityTier.wpa => 0.30,
         WifiSecurityTier.owe => 0.40,
         WifiSecurityTier.wapi => 0.70,
@@ -123,7 +173,7 @@ class CalculateSecurityScoreUseCase
   /// the arithmetic below exactly, so the card cannot overstate a graded pass.
   static int earnedPointsOf(SecurityCheck check) {
     final weight = weightOf(check.kind);
-    if (check.informational || check.unavailable) return 0;
+    if (check.informational || check.unavailable || check.ungraded) return 0;
     final credit = check.credit;
     if (credit != null) return (weight * credit).round();
     return check.passed ? weight : 0;
@@ -139,24 +189,46 @@ class CalculateSecurityScoreUseCase
     int possible = 0;
     final unmeasured = <SecurityCheckKind>[];
     final blocked = <SecurityCheckKind>[];
+    final ungraded = <SecurityCheckKind>[];
 
     for (final check in params.checks) {
-      // A readout is not a verdict and is never scored.
-      if (check.informational) continue;
-
       final weight = weightOf(check.kind);
+
+      // Weightless kinds are reported to the user and never scored. A proxy
+      // that could not be read must not print "Partial — Proxy could not be
+      // measured" under a number it could never have changed.
+      if (weight == 0) continue;
+
+      // A readout is not a verdict and is never scored. On a kind that
+      // carries weight it is named as unmeasured rather than vanishing.
+      if (check.informational) {
+        unmeasured.add(check.kind);
+        continue;
+      }
+
+      // A verdict without a grade: real, but worth no particular number of
+      // points, so it is left out of both sides rather than guessed at.
+      if (check.ungraded && !check.unavailable) {
+        ungraded.add(check.kind);
+        continue;
+      }
 
       if (check.unavailable) {
         switch (check.cause) {
+          // The network stopped the probe. Keeping the weight with zero
+          // earned is the only honest option: excluding it would reward the
+          // network that blocks the most checks. A probe that did not say
+          // why it could not run is counted the same way, because excluding
+          // it would be the outcome most favourable to the network with
+          // nothing measured to earn it.
           case UnavailableCause.network:
-            // The network stopped the probe. Keeping the weight with zero
-            // earned is the only honest option: excluding it would reward the
-            // network that blocks the most checks.
+          case null:
             blocked.add(check.kind);
             possible += weight;
           case UnavailableCause.platform:
           case UnavailableCause.permission:
-          case null:
+          case UnavailableCause.device:
+          case UnavailableCause.notOverWifi:
             unmeasured.add(check.kind);
         }
         continue;
@@ -165,9 +237,8 @@ class CalculateSecurityScoreUseCase
       possible += weight;
 
       // A graded check carries the share of its weight it earned; everything
-      // else is all or nothing. A failed latency probe costs its whole weight
-      // whether it was slow or unreachable, because latencyMs is null when
-      // nothing completed and a fast failure is not a pass.
+      // else is all or nothing, so a failed latency probe costs its whole
+      // weight whatever its milliseconds were.
       final credit = check.credit;
       if (credit != null) {
         earned += weight * credit;
@@ -178,7 +249,10 @@ class CalculateSecurityScoreUseCase
 
     // Kinds that were never emitted at all are unmeasured too, so the coverage
     // the UI reports covers the whole check list and not just what arrived.
+    // Weightless kinds are left out for the same reason they are skipped
+    // above: their absence cannot change the number.
     for (final kind in SecurityCheckKind.values) {
+      if (weightOf(kind) == 0) continue;
       final emitted = params.checks.any((c) => c.kind == kind);
       if (!emitted && !unmeasured.contains(kind)) unmeasured.add(kind);
     }
@@ -188,6 +262,7 @@ class CalculateSecurityScoreUseCase
         totalWeight: _totalWeight,
         unmeasured: List.unmodifiable(unmeasured),
         blockedByNetwork: List.unmodifiable(blocked),
+        ungraded: List.unmodifiable(ungraded),
       ));
     }
 
@@ -197,6 +272,7 @@ class CalculateSecurityScoreUseCase
       totalWeight: _totalWeight,
       unmeasured: List.unmodifiable(unmeasured),
       blockedByNetwork: List.unmodifiable(blocked),
+      ungraded: List.unmodifiable(ungraded),
     ));
   }
 }

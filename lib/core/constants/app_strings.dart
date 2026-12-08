@@ -221,6 +221,7 @@ abstract final class AppStrings {
   static const String reportCheckTls = 'TLS Certificate';
   static const String reportCheckLatency = 'Latency';
   static const String reportCheckVpn = 'VPN Tunnel';
+  static const String reportCheckProxy = 'Proxy';
 
   /// Badges. Four states, because a check that could not run is neither a pass
   /// nor a failure, a readout is neither, and a pass that earned part of its
@@ -265,6 +266,10 @@ abstract final class AppStrings {
   static const String reportFixLatency =
       'The connection is slow or unreachable. That is a quality problem, not '
       'necessarily a security one.';
+  static const String reportFixProxy =
+      'Traffic on this network goes through a proxy. If you did not set it '
+      'up and it is not your workplace\'s, remove it in this Wi-Fi network\'s '
+      'settings: whoever runs it can see the sites you visit.';
   static const String reportFixVpn =
       'No VPN tunnel is carrying traffic. That is not a fault in this network '
       'and is not scored — but on a network you do not control, a VPN keeps '

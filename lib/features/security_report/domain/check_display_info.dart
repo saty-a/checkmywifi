@@ -162,6 +162,7 @@ class CheckDisplayInfo {
         SecurityCheckKind.tls => AppStrings.reportCheckTls,
         SecurityCheckKind.latency => AppStrings.reportCheckLatency,
         SecurityCheckKind.vpn => AppStrings.reportCheckVpn,
+        SecurityCheckKind.proxy => AppStrings.reportCheckProxy,
       };
 
   static IconData _iconFor(SecurityCheckKind kind) => switch (kind) {
@@ -172,6 +173,7 @@ class CheckDisplayInfo {
         SecurityCheckKind.tls => Icons.verified_user_rounded,
         SecurityCheckKind.latency => Icons.speed_rounded,
         SecurityCheckKind.vpn => Icons.vpn_lock_rounded,
+        SecurityCheckKind.proxy => Icons.swap_horiz_rounded,
       };
 
   static String _fixFor(SecurityCheckKind kind) => switch (kind) {
@@ -182,5 +184,6 @@ class CheckDisplayInfo {
         SecurityCheckKind.tls => AppStrings.reportFixTls,
         SecurityCheckKind.latency => AppStrings.reportFixLatency,
         SecurityCheckKind.vpn => AppStrings.reportFixVpn,
+        SecurityCheckKind.proxy => AppStrings.reportFixProxy,
       };
 }
