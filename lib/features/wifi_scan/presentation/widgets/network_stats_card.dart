@@ -10,13 +10,40 @@ import '../security_tier_palette.dart';
 /// signal, channel, IP and gateway.
 ///
 /// Nothing here is invented. Every tile renders the value the data layer
-/// actually read, and an explicit "Unavailable" when it could not be read —
-/// which on iPhone is the whole security column, because Apple does not
-/// disclose access-point capabilities to apps.
+/// actually read, and an explicit "Unavailable" when it could not be read.
+/// On iPhone the cipher is never disclosed, and the security type only to an
+/// app with precise location access. The security tile says where its type
+/// came from, because what an access point advertises is not necessarily
+/// what this device negotiated with it.
 class NetworkStatsCard extends StatelessWidget {
   const NetworkStatsCard({super.key, required this.wifiInfo});
 
   final WifiInfo wifiInfo;
+
+  /// Where the security type came from, in words; null when nothing was
+  /// read, so no source is claimed for a type that does not exist. The
+  /// report's network facts use it too, so the two screens word it alike.
+  static String? securitySourceLabelOf(SecuritySource source) =>
+      switch (source) {
+        SecuritySource.negotiated => AppStrings.securitySourceNegotiated,
+        SecuritySource.advertised => AppStrings.securitySourceAdvertised,
+        SecuritySource.none => null,
+      };
+
+  /// The cipher as read, or null when it was not. A password-protected link
+  /// whose WPA version and cipher the system did not report — iPhone always,
+  /// Android without a matching scan result — is still known to be
+  /// encrypted, so it reads "Encrypted — version not reported" rather than
+  /// "Unavailable", which would put a measured fact on a par with a missing
+  /// one.
+  static String? cipherValueOf(WifiInfo info) {
+    final cipher = info.cipher;
+    if (cipher != null) return cipher;
+    if (info.securityTier == WifiSecurityTier.personal) {
+      return AppStrings.cipherEncryptedVersionUnreported;
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,10 +61,15 @@ class NetworkStatsCard extends StatelessWidget {
             children: [
               Expanded(
                 child: _StatTile(
-                  icon: Icons.verified_user_rounded,
+                  icon: securityTierIcon(wifiInfo.securityTier),
                   label: AppStrings.dashboardSecurityLabel,
                   value: wifiInfo.securityType,
                   color: _securityColor,
+                  // Only beside a type that was read: a source line under
+                  // "Unavailable" would claim a reading that never happened.
+                  caption: wifiInfo.securityType == null
+                      ? null
+                      : securitySourceLabelOf(wifiInfo.securitySource),
                 ),
               ),
               const _Divider(),
@@ -45,7 +77,7 @@ class NetworkStatsCard extends StatelessWidget {
                 child: _StatTile(
                   icon: Icons.lock_rounded,
                   label: AppStrings.dashboardCipherLabel,
-                  value: wifiInfo.cipher,
+                  value: cipherValueOf(wifiInfo),
                   color: _cipherColor,
                 ),
               ),
@@ -154,6 +186,11 @@ class NetworkStatsCard extends StatelessWidget {
 
   Color get _cipherColor {
     final cipher = wifiInfo.cipher;
+    // Encrypted, version not reported: the tier's own colour, the same one
+    // the security tile uses, so the two tiles do not disagree.
+    if (cipher == null && wifiInfo.securityTier == WifiSecurityTier.personal) {
+      return securityTierColor(WifiSecurityTier.personal);
+    }
     if (cipher == null) return AppColors.textSecondary;
     if (wifiInfo.isSecured == false) return AppColors.dangerRed;
     if (cipher.contains('WEP')) return AppColors.dangerRed;
@@ -177,6 +214,7 @@ class _StatTile extends StatelessWidget {
     required this.label,
     required this.value,
     required this.color,
+    this.caption,
   });
 
   final IconData icon;
@@ -187,6 +225,9 @@ class _StatTile extends StatelessWidget {
   final String? value;
 
   final Color color;
+
+  /// A small line under the label saying where the value came from.
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
@@ -214,6 +255,19 @@ class _StatTile extends StatelessWidget {
           style: Theme.of(context).textTheme.labelSmall,
           textAlign: TextAlign.center,
         ),
+        if (caption != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            caption!,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: AppColors.textSecondary,
+                  fontSize: 10,
+                ),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ],
     );
   }

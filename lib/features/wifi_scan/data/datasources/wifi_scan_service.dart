@@ -8,6 +8,7 @@ import '../../domain/entities/scan_permission.dart';
 import '../../domain/entities/security_check.dart';
 import '../../domain/entities/wifi_info.dart';
 import '../../domain/repositories/scan_permission_gate.dart';
+import '../../domain/security_resolver.dart';
 import '../../domain/usecases/calculate_security_score_usecase.dart';
 import '../../domain/wifi_capability_parser.dart';
 import '../models/security_check_model.dart';
@@ -157,6 +158,11 @@ class WifiScanService {
         gatewayIp: (gateway == null || gateway.isEmpty) ? null : gateway,
         subnetMask: (submask == null || submask.isEmpty) ? null : submask,
         matchedAp: matched,
+        security: SecurityResolver.resolve(
+          advertised: matched == null
+              ? null
+              : WifiCapabilityParser.parse(matched.capabilities),
+        ),
         securityUnavailableReason:
             matched == null ? _securityUnavailableReason(scan, bssid) : null,
       );

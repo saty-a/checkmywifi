@@ -8,7 +8,8 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Hosts the one platform call SpotSafe cannot make from Dart.
+ * Hosts the platform calls SpotSafe cannot make from Dart: opening the VPN
+ * screen, and reading the current connection (see [ConnectionReader]).
  *
  * No dependency in pubspec.yaml can open the device's VPN screen:
  * permission_handler exposes only openAppSettings(), which opens SpotSafe's own
@@ -17,8 +18,20 @@ import io.flutter.plugin.common.MethodChannel
  */
 class MainActivity : FlutterActivity() {
 
+    private val connectionReader by lazy { ConnectionReader(this) }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CONNECTION_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "readConnection" -> connectionReader.read(result)
+                    "bindToWifi" -> connectionReader.bindToWifi(result)
+                    "releaseWifiBinding" -> connectionReader.release(result)
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -44,5 +57,6 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val CHANNEL = "com.sun2.checkmywifi/system_settings"
+        const val CONNECTION_CHANNEL = "com.sun2.checkmywifi/connection"
     }
 }

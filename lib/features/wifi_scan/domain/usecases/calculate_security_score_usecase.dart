@@ -108,6 +108,7 @@ class CalculateSecurityScoreUseCase
         WifiSecurityTier.open => 0.0,
         WifiSecurityTier.oweTransition => 0.0,
         WifiSecurityTier.wep => 0.10,
+        WifiSecurityTier.personal => null,
         WifiSecurityTier.wpa => 0.30,
         WifiSecurityTier.owe => 0.40,
         WifiSecurityTier.wapi => 0.70,

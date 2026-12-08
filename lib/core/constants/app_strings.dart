@@ -163,6 +163,15 @@ abstract final class AppStrings {
   static const String dashboardPmfLabel = 'PMF';
   static const String dashboardStandardLabel = 'Wi-Fi Standard';
   static const String dashboardBssidLabel = 'BSSID';
+  static const String securitySourceNegotiated = 'Reported by the system';
+  static const String securitySourceAdvertised =
+      'Advertised by the access point';
+
+  /// A password-protected link whose WPA version and cipher the system did
+  /// not report (iPhone; Android without a matching scan result). It is known
+  /// to be encrypted, so it is not shown as "Unavailable".
+  static const String cipherEncryptedVersionUnreported =
+      'Encrypted — version not reported';
 
   // PMF wording — management-frame protection is what blocks the deauth step
   // of an evil-twin attack, so it is worth its own line.
