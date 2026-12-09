@@ -72,7 +72,7 @@ class WifiScanService {
     // Started before the permission is even looked at, so a denial cannot
     // cost the user five real measurements.
     final probesFuture = Future.wait(<Future<SecurityCheckModel>>[
-      _probes.checkCaptivePortal(),
+      _probes.checkCaptivePortal().then((probe) => probe.check),
       _probes.checkDnsIntegrity(),
       _probes.checkTlsCertificate(),
       _probes.checkLatency(),
