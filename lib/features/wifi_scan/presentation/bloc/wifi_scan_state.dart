@@ -34,8 +34,9 @@ final class WifiScanSuccess extends WifiScanState {
   /// True when this scan added a new entry to history. A listener on this bloc
   /// dispatches `HistoryLoadRequested` when it is true, so the History tab is
   /// current whether or not it happens to be mounted. False also covers the
-  /// deliberate skip: a repeat scan of the same access point inside two
-  /// minutes is the same observation, not a new one.
+  /// deliberate skip: a scan that finds the same network, verdict and score
+  /// as the last entry is the same observation, not a new one, when it runs
+  /// inside two minutes or when the app started it by itself.
   final bool historySaved;
 
   /// Non-fatal: the scan succeeded but the entry could not be stored. The

@@ -11,6 +11,7 @@ import '../../../features/security_report/presentation/pages/security_report_pag
 import '../../../features/wifi_scan/presentation/bloc/wifi_scan_bloc.dart';
 import '../../../features/wifi_scan/presentation/pages/dashboard_page.dart';
 import '../../../features/wifi_scan/presentation/pages/nearby_page.dart';
+import '../../../features/wifi_scan/presentation/widgets/rescan_on_resume.dart';
 import '../injection_modules/service_locator.dart';
 import '../../constants/app_colors.dart';
 
@@ -51,14 +52,16 @@ final appRouter = GoRouter(
         // Push the refresh instead of polling: the History tab is reloaded
         // whenever a scan actually wrote a new entry, whether or not that tab
         // happens to be mounted. historySaved == false means the bloc skipped
-        // a duplicate write for the same access point, so there is nothing new
-        // to reload.
+        // a scan that repeats the last entry, so there is nothing new to
+        // reload.
         child: BlocListener<WifiScanBloc, WifiScanState>(
           listenWhen: (previous, current) =>
               current is WifiScanSuccess && current.historySaved,
           listener: (context, state) =>
               context.read<HistoryBloc>().add(const HistoryLoadRequested()),
-          child: _ScaffoldWithBottomNav(state: state, child: child),
+          child: RescanOnResume(
+            child: _ScaffoldWithBottomNav(state: state, child: child),
+          ),
         ),
       ),
       routes: [

@@ -21,3 +21,25 @@ final class WifiScanPermissionRequested extends WifiScanEvent {
   @override
   List<Object?> get props => [];
 }
+
+/// The app came back to the front.
+///
+/// The bloc rescans only when the result on screen may no longer describe
+/// the current network, and it never prompts for permission.
+final class WifiScanAppResumed extends WifiScanEvent {
+  const WifiScanAppResumed();
+  @override
+  List<Object?> get props => [];
+}
+
+/// The stored history was erased, so the entry this bloc last wrote is gone.
+///
+/// Dispatched by the History page once the erase has succeeded. Without it the
+/// duplicate filter still remembered the deleted entry, and a rescan of the
+/// same network inside two minutes was skipped as a repeat, leaving History
+/// empty right after the user had scanned.
+final class WifiScanHistoryCleared extends WifiScanEvent {
+  const WifiScanHistoryCleared();
+  @override
+  List<Object?> get props => [];
+}
