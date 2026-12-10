@@ -163,6 +163,11 @@ abstract final class AppStrings {
   static const String dashboardPmfLabel = 'PMF';
   static const String dashboardStandardLabel = 'Wi-Fi Standard';
   static const String dashboardBssidLabel = 'BSSID';
+
+  /// Where the security type came from. The access point's advertisement is
+  /// what it offers, not necessarily what this device negotiated with it, so
+  /// the two are never presented as the same thing.
+  static const String securitySourceLabel = 'Security source';
   static const String securitySourceNegotiated = 'Reported by the system';
   static const String securitySourceAdvertised =
       'Advertised by the access point';
@@ -172,6 +177,21 @@ abstract final class AppStrings {
   /// to be encrypted, so it is not shown as "Unavailable".
   static const String cipherEncryptedVersionUnreported =
       'Encrypted — version not reported';
+
+  /// Android's Private DNS (DNS-over-TLS). Off is worded "not in use"
+  /// because Android cannot tell "off" from "automatic, no server found".
+  static const String privateDnsLabel = 'Private DNS';
+  static const String privateDnsAutomatic = 'On (automatic)';
+  static const String privateDnsNotInUse = 'Not in use';
+
+  /// e.g. "On — dns.example.com", for a server the user named.
+  static String privateDnsOn(String server) => 'On — $server';
+
+  /// A scan only shows that the access point advertises WPS, not whether its
+  /// brute-forceable PIN mode is enabled, so the value says no more than that.
+  static const String wpsLabel = 'WPS';
+  static const String wpsAdvertised = 'Advertised';
+  static const String wpsNotAdvertised = 'Not advertised';
 
   // PMF wording — management-frame protection is what blocks the deauth step
   // of an evil-twin attack, so it is worth its own line.
@@ -196,7 +216,8 @@ abstract final class AppStrings {
       'app cannot turn one on for you.';
   static const String vpnSettingsHintIos =
       'Apple only lets an app open its own settings page, so this opens '
-      'SpotSafe’s. Turn a VPN on from Settings › General › VPN.';
+      'SpotSafe’s. Turn a VPN on from Settings › General › VPN & Device '
+      'Management.';
   static const String vpnSettingsUnavailable =
       'The device’s VPN screen could not be opened from here.';
 
@@ -252,26 +273,54 @@ abstract final class AppStrings {
       'This network stopped the probe from completing, so it is counted as '
       'zero rather than excluded. A network that blocks checks cannot score '
       'better for blocking them.';
+
+  /// For a probe that went through a VPN or over another network. This
+  /// Wi-Fi neither passed nor blocked it, and this device did not stop it.
+  static const String checkNotOverWifiHint =
+      'This probe did not travel over this Wi-Fi, so it says nothing about '
+      'this network. It is left out of the score.';
+  /// Names the scheme the network uses and nothing more: the app cannot know
+  /// what the router supports, so it never says the network could do better.
   static const String checkPartialCreditHint =
-      'This network is encrypted, but not with the strongest scheme it could '
-      'use. WPA3-SAE earns the full weight; weaker schemes earn a share of it.';
+      'WPA3 earns the full weight; the scheme this network uses earns a share '
+      'of it.';
+
+  /// e.g. "WPA3 earns the full weight; this network uses WPA2."
+  static String checkPartialCreditHintFor(String scheme) =>
+      'WPA3 earns the full weight; this network uses $scheme.';
+
+  /// Short scheme names for [checkPartialCreditHintFor].
+  static const String schemeWpa2 = 'WPA2';
+  static const String schemeWpa2Wpa3 = 'WPA2/WPA3 transition mode';
+  static const String schemeWapi = 'WAPI';
+  static const String schemeEnhancedOpen = 'Enhanced Open';
 
   /// Per-check guidance, keyed off the check kind rather than its label.
   static const String reportFixEncryption =
       'Prefer a WPA3 or WPA2 network. On an open or WEP network, treat '
       'everything you send as readable by anyone in range.';
+  /// For a critical evil-twin finding: an open access point carrying the
+  /// name of an encrypted network, the lookalike trap.
   static const String reportFixEvilTwin =
-      'Two access points are advertising this network name and they are not '
-      'one router. Disconnect, and rejoin only a network you can confirm with '
-      'its owner.';
+      'An open access point is advertising this network name next to an '
+      'encrypted one, which is what a lookalike network looks like. '
+      'Disconnect, and rejoin only a network you can confirm with its owner.';
+
+  /// For a warning: access points that differ in hardware or protection.
+  /// Mesh systems and extenders do that too, so it is no proof of an attack.
+  static const String reportFixEvilTwinSuspicious =
+      'Access points sharing this name differ in hardware or protection '
+      'settings. Mesh systems, extenders and multi-band routers can do this '
+      'too, so it is not proof of an attack; if this is not your network, be '
+      'wary of what you sign in to on it.';
   static const String reportFixCaptivePortal =
       'Something is intercepting plain HTTP on this network. Finish the '
       'portal sign-in before trusting the connection, and avoid signing in to '
       'anything else until you do.';
   static const String reportFixDns =
       'This network’s resolver is answering for names that do not exist, '
-      'or disagreeing with an independent resolver. Use a trusted DNS server '
-      'or leave the network.';
+      'or answering a real name with the wrong address. Use a trusted DNS '
+      'server or leave the network.';
   static const String reportFixTls =
       'The certificate for a known host was rejected. That is what a traffic '
       'interception proxy looks like. Do not sign in to anything here.';
@@ -293,15 +342,304 @@ abstract final class AppStrings {
 
   static const String reportScoreMethod =
       'The score is the share of the checks that ran here that came back '
-      'sound. Checks this device could not run are named and excluded; checks '
-      'this network blocked are counted as zero.';
-
-  /// Shown instead of a Safe/Risky/Dangerous band when the network itself
-  /// stopped probes from completing: the number is then a floor, not a verdict.
-  static const String scoreInconclusive = 'Inconclusive';
+      'sound. Checks this device could not run, and checks that did not '
+      'travel over this Wi-Fi, are named and excluded; checks this network '
+      'blocked are counted as zero.';
 
   static const String scoreNotScored = 'Information only — not scored';
   static const String scoreExcluded = 'Excluded from the score';
+
+  /// A probe that went another way is neither counted as zero nor called a
+  /// limit of this device: it simply did not test this Wi-Fi.
+  static const String scoreNotOverWifi =
+      'Not scored — it did not test this Wi-Fi';
+  static const String scoreUngraded =
+      'Not graded — the WPA version was not reported';
+  static const String checkEncryptedUngraded = 'Encrypted';
+
+  /// Ungraded encryption, one line per kind of link. None may say "WPA2 or
+  /// WPA3": with no version reported, legacy WPA is not ruled out, and an
+  /// Android PSK link cannot be WPA3 at all. This one is the fallback for a
+  /// card built without the network's tier, so it names neither a password
+  /// nor an 802.1X sign-in.
+  static const String checkUngradedHint =
+      'The link is encrypted, but the system does not say which WPA version '
+      'it uses, so it is not graded. Older WPA is not ruled out.';
+  static const String checkUngradedPersonalHint =
+      'The link is password-protected, but the system does not say which WPA '
+      'version it uses, so it is not graded. Older, weaker WPA is not ruled '
+      'out. The router\'s settings show the version.';
+
+  /// An 802.1X link has no Wi-Fi password and usually no router of the
+  /// user's own, so it points to the network's administrator instead.
+  static const String checkUngradedEnterpriseHint =
+      'The link uses an 802.1X sign-in, but the system does not say which WPA '
+      'version it uses, so it is not graded. Older WPA is not ruled out. The '
+      'network\'s administrator can tell you.';
+
+  /// For a check this device stopped, of a kind with no line of its own
+  /// below.
+  static const String checkDeviceHint =
+      'This device, not the network, stopped the check. It is excluded from '
+      'the score until it is fixed.';
+
+  /// The certificate check with a device cause. Its dates come from the
+  /// network, so the line names both explanations instead of blaming the
+  /// phone. "Dates", not "certificate dates": the time this network reports
+  /// can disagree with the clock too.
+  static const String checkClockHint =
+      'The dates this network sent do not match this phone\'s clock. Either '
+      'the clock is wrong or the network presents fake certificates. Set the '
+      'date and time to automatic, then scan again. If they were already '
+      'right, do not trust this network.';
+
+  /// The DNS check with a device cause: strict Private DNS sent the lookups
+  /// to the user's own provider. Only Android reports Private DNS, so this
+  /// line is only ever shown there.
+  static const String checkPrivateDnsHint =
+      'Private DNS on this phone sent the lookups to the provider you chose, '
+      'so this network\'s DNS was not tested. To test it, turn Private DNS '
+      'off and scan again.';
+
+  /// For a TLS or DNS failure measured while a sign-in page was in the way.
+  /// The verdict sets it aside, so the card must not tell the user to avoid
+  /// the sign-in the verdict asks for.
+  static const String checkBehindPortalHint =
+      'Measured while this network’s sign-in page was in the way, so it may '
+      'describe the portal rather than the network. Sign in, then scan again.';
+  static const String checkProxyInUse = 'Proxy in use';
+  static const String checkProxyNone = 'No proxy';
+
+  // ── Verdict: the answer to "is this Wi-Fi secure?" ────────────────────────
+  static const String verdictSecureTitle = 'This Wi-Fi looks secure';
+  static const String verdictCautionTitle = 'Use this Wi-Fi with caution';
+  static const String verdictNotSecureTitle = 'This Wi-Fi is not secure';
+  static const String verdictInconclusiveTitle = 'Could not confirm it is secure';
+
+  static const String verdictSecureChip = 'Secure';
+  static const String verdictCautionChip = 'Caution';
+  static const String verdictNotSecureChip = 'Not secure';
+  static const String verdictInconclusiveChip = 'Unconfirmed';
+
+  static const String verdictSecureBody =
+      'Encryption, certificates and DNS all checked out on this network.';
+  static const String verdictCautionBody =
+      'Nothing here exposes your traffic outright, but something is worth '
+      'fixing or keeping in mind.';
+  static const String verdictNotSecureBody =
+      'Someone else could read or redirect what you send on this network.';
+
+  /// Inconclusive with nothing found against the network. "Gave no clear
+  /// result" holds for every check that leaves the answer open: one that was
+  /// blocked or could not be read, and one that ran but tested another path,
+  /// the user's own DNS provider, or certificates whose dates did not fit
+  /// the clock. "Could not run" would be untrue for the ones that ran.
+  static const String verdictInconclusiveBody =
+      'Nothing alarming was found, but a check the answer depends on gave no '
+      'clear result for this Wi-Fi.';
+
+  /// Inconclusive because a sign-in page stands in front of the internet.
+  /// The portal check ran and found it, so this does not say a check failed
+  /// to run.
+  static const String verdictInconclusivePortalBody =
+      'A sign-in page stands between this Wi-Fi and the internet, so the '
+      'checks tested the portal rather than the network behind it.';
+
+  /// Inconclusive because the path checks went through a VPN or over another
+  /// network. They ran, so this does not say a check could not run; they
+  /// just could not test this Wi-Fi.
+  static const String verdictInconclusiveOffWifiBody =
+      'The network checks did not travel over this Wi-Fi, so they could not '
+      'test it.';
+
+  /// Inconclusive because a VPN was on while the route the checks took went
+  /// unread. They may have gone through the VPN or over this Wi-Fi, so
+  /// neither "did not travel over this Wi-Fi" nor "could not run" is known
+  /// to be true.
+  static const String verdictInconclusiveMayUseVpnBody =
+      'A VPN is on, and the network checks may have gone through it instead '
+      'of this Wi-Fi.';
+
+  /// Inconclusive because the certificate dates did not fit this phone's
+  /// clock. The check ran, and the dates come from the network, so this
+  /// neither says "nothing alarming" nor blames the phone alone.
+  static const String verdictInconclusiveClockBody =
+      'Certificate dates did not fit this phone\'s clock, so this network '
+      'cannot be trusted yet.';
+
+  /// Inconclusive only because strict Private DNS sent the DNS check to the
+  /// user's own provider. The check ran, so this names what went untested
+  /// instead of saying it could not run.
+  static const String verdictInconclusivePrivateDnsBody =
+      'Nothing alarming was found, but this network\'s DNS was not tested.';
+
+  /// Inconclusive with warnings: something was found, and a check that could
+  /// have found worse gave no clear result, so "nothing alarming" would be
+  /// untrue. Like [verdictInconclusiveBody], it does not say a check could
+  /// not run: under strict Private DNS, for one, the check ran.
+  static const String verdictInconclusiveWarningsBody =
+      'Something here is worth a closer look, and a check the answer depends '
+      'on gave no clear result for this Wi-Fi, so nothing worse can be ruled '
+      'out either.';
+
+  /// One line per verdict level, for the onboarding key.
+  static const String verdictSecureMeaning =
+      'Every check the answer depends on ran and found no problem.';
+  static const String verdictCautionMeaning =
+      'Nothing exposes your traffic outright, but something is worth fixing.';
+  static const String verdictNotSecureMeaning =
+      'Someone else could read or redirect your traffic.';
+
+  /// True of every way to reach this level: a blocked check, an unreadable
+  /// security type, checks that tested another path or may have, strict
+  /// Private DNS, certificate dates that did not fit the clock, or a sign-in
+  /// page that the checks met instead of the network.
+  static const String verdictInconclusiveMeaning =
+      'A check the answer depends on gave no clear result for this Wi-Fi, so '
+      'SpotSafe does not guess.';
+  /// Conditional on purpose: an ad blocker or firewall app that uses the VPN
+  /// slot filters traffic on the phone and sends it out over the Wi-Fi
+  /// unencrypted, and the system reports it as a VPN all the same.
+  static const String verdictVpnMitigation =
+      'A VPN is on. If it sends your traffic to a remote VPN server, this '
+      'network sees only encrypted data. Ad blockers and firewalls that use '
+      'the VPN slot do not protect you this way.';
+  static const String verdictReasonsTitle = 'Why';
+  static const String scoreSecondaryLabel = 'Security score';
+
+  // Reason titles and what to do, one pair per VerdictReasonCode.
+  static const String reasonOpenNetwork = 'Open network — no encryption';
+  static const String reasonOpenNetworkFix =
+      'Anyone nearby can read unencrypted traffic. Use a VPN or mobile data '
+      'for anything private.';
+  static const String reasonWep = 'WEP encryption — broken';
+  static const String reasonWepFix =
+      'WEP can be cracked in minutes. Switch the router to WPA2 or WPA3.';
+  static const String reasonTlsIntercepted = 'A certificate was rejected';
+  static const String reasonTlsInterceptedFix =
+      'Something on this network presented a certificate this device does '
+      'not trust — what interception looks like. Do not sign in to anything.';
+  static const String reasonDnsRedirected = 'DNS answers point elsewhere';
+  static const String reasonDnsRedirectedFix =
+      'This network answered a lookup with a different server than the real '
+      'one. Leave it, or use encrypted DNS (Private DNS) or a VPN.';
+  static const String reasonEvilTwin = 'Possible evil twin';
+  static const String reasonEvilTwinFix =
+      'An open copy of this network name is on the air next to an encrypted '
+      'one. Make sure you joined the real network.';
+  static const String reasonWpaTkip = 'Legacy WPA encryption';
+  static const String reasonWpaTkipFix =
+      'WPA/TKIP is deprecated. Switch the router to WPA2 or WPA3.';
+  static const String reasonEnhancedOpen = 'Enhanced Open — no password';
+  static const String reasonEnhancedOpenFix =
+      'Traffic is encrypted, but anyone can join, so a lookalike network is '
+      'easy to set up. Treat it like public Wi-Fi.';
+  static const String reasonDnsTampering = 'This network alters some DNS answers';
+  /// Names a filter and an attacker both: an answer that points to a device
+  /// on the local network lands here too. Platform-neutral, because iPhones
+  /// see this line and Private DNS is an Android setting.
+  static const String reasonDnsTamperingFix =
+      'This network blocks or rewrites some lookups. Filters on ISP, school '
+      'and work networks do this, and so can someone attacking the network. '
+      'To avoid it, use encrypted DNS from a provider you choose (Private DNS '
+      'on Android), or a VPN.';
+  static const String reasonEvilTwinSuspicious =
+      'Unusual access points share this name';
+  static const String reasonEvilTwinSuspiciousFix =
+      'Their hardware or protection settings differ. Mesh systems can do this '
+      'too; if this is not your network, be careful what you sign in to.';
+  static const String reasonProxyInUse = 'Traffic goes through a proxy';
+  static const String reasonProxyInUseFix =
+      'Whoever runs the proxy sees which sites you visit. Remove it in the '
+      'Wi-Fi settings unless you set it up or your workplace requires it.';
+  static const String reasonCaptivePortal = 'Sign-in page in the way';
+  static const String reasonCaptivePortalFix =
+      'This network wants you to sign in first. Sign in, then scan again — '
+      'until then it intercepts traffic on purpose.';
+  static const String reasonEncryptionNeedsPermission =
+      'Encryption could not be read';
+  static const String reasonEncryptionNeedsPermissionFix =
+      'Allow precise location access. This phone releases the Wi-Fi security '
+      'type only with it; approximate location is not enough. Location is '
+      'never stored.';
+  static const String reasonEncryptionUnreadable =
+      'Encryption could not be read';
+  static const String reasonEncryptionUnreadableFix =
+      'This device did not report the security type of the connection, so it '
+      'cannot be confirmed here.';
+  static const String reasonChecksBlocked = 'Some checks could not finish';
+  static const String reasonChecksBlockedFix =
+      'This network blocked or timed out a probe the answer depends on. Scan '
+      'again; if it keeps happening, the network is filtering traffic.';
+  /// The certificate dates come from the network, so the line names both
+  /// explanations instead of blaming the phone.
+  static const String reasonDeviceClockWrong = 'Certificates looked out of date';
+  static const String reasonDeviceClockWrongFix =
+      'Either this phone\'s clock is wrong or this network presents fake '
+      'certificates. Set date and time to automatic, then scan again. If they '
+      'were already right, do not trust this network.';
+  static const String reasonVpnActive = 'VPN active';
+  static const String reasonVpnActiveFix =
+      'If your VPN sends traffic to a remote server, this network carries it '
+      'without being able to read it.';
+  static const String reasonChecksThroughVpn = 'Checks ran through the VPN';
+
+  /// Names no check: on Android the sign-in page result can come from the
+  /// Wi-Fi's own flags instead of a probe through the VPN. Never shown beside
+  /// a critical finding, where turning the VPN off would only remove
+  /// protection.
+  static const String reasonChecksThroughVpnFix =
+      'Checks that went through your VPN tested its path, not this Wi-Fi. '
+      'Turn the VPN off and scan again to test the Wi-Fi itself.';
+
+  /// The route went unread while a VPN was on, so this says "may have".
+  /// Never shown beside a critical finding, like the line above.
+  static const String reasonChecksMayUseVpn =
+      'Checks may have gone through the VPN';
+  static const String reasonChecksMayUseVpnFix =
+      'A VPN is on, and SpotSafe could not tell which way the network checks '
+      'went. They may have tested the VPN\'s path, not this Wi-Fi. Turn the '
+      'VPN off and scan again to test the Wi-Fi itself.';
+  static const String reasonChecksOffWifi = 'Checks did not use this Wi-Fi';
+  static const String reasonChecksOffWifiFix =
+      'Your phone is sending traffic over another network, such as mobile '
+      'data, so the network checks could not test this Wi-Fi. It may have no '
+      'working internet or need a sign-in. Open the Wi-Fi settings, then scan '
+      'again.';
+
+  /// Strict Private DNS: the DNS probe reached the user's own provider.
+  /// Never shown beside a critical finding, where turning Private DNS off
+  /// would only remove protection.
+  static const String reasonDnsThroughPrivateDns =
+      'This network\'s DNS was not tested';
+  static const String reasonDnsThroughPrivateDnsFix =
+      'Private DNS sends your lookups encrypted to the provider you chose, so '
+      'this network cannot read or change them. Its own DNS server was not '
+      'used. To test this network\'s DNS, turn Private DNS off and scan again.';
+
+  /// Automatic mode only. The lookups still go to this network's DNS server,
+  /// and automatic mode does not check that server's certificate, so the
+  /// line promises nothing against someone who intercepts actively.
+  static const String reasonPrivateDns = 'Private DNS is on';
+  static const String reasonPrivateDnsFix =
+      'Lookups to this network\'s DNS server are encrypted, so others on the '
+      'Wi-Fi cannot read them just by listening. The server itself still can.';
+
+  /// Shared by the personal and the 802.1X lines. Neither may say "WPA2 or
+  /// WPA3": with no version reported, legacy WPA is not ruled out.
+  static const String reasonVersionUndisclosed = 'WPA version not reported';
+  static const String reasonPersonalVersionUndisclosedFix =
+      'The link is password-protected, but the system does not say which WPA '
+      'version it uses. Older, weaker WPA is not ruled out. The router\'s '
+      'settings show the version.';
+  static const String reasonEnterpriseVersionUndisclosedFix =
+      'The link uses an 802.1X sign-in, but the system does not say which WPA '
+      'version it uses. Older WPA is not ruled out. The network\'s '
+      'administrator can tell you.';
+  static const String reasonWps = 'WPS is switched on';
+  static const String reasonWpsFix =
+      'If this is your router, turn WPS off: its PIN mode can be brute-forced '
+      'to reveal the Wi-Fi password.';
 
   // ── History ───────────────────────────────────────────────────────────────
   static const String historyTitle = 'Your Security Footprint';
@@ -327,6 +665,10 @@ abstract final class AppStrings {
       'the network names, BSSIDs, IP addresses and timestamps.';
   static const String historyClearConfirm = 'Delete';
   static const String historyCleared = 'Scan history deleted.';
+
+  /// A scan from the last minute, or one stamped later than the device clock
+  /// now reads because the clock was moved back: never "-3m ago".
+  static const String historyJustNow = 'Just now';
 
   // ── Nearby ────────────────────────────────────────────────────────────────
   static const String nearbyTitle = 'Nearby Networks';
@@ -377,15 +719,42 @@ abstract final class AppStrings {
   // Templates live here so the wording stays in one file even where it needs a
   // measured number in it.
 
-  /// e.g. "5 of 6 checks passed". The denominator counts graded checks only —
-  /// an informational readout is not something that can pass.
+  /// e.g. "5 of 6 checks passed". The denominator counts measured checks
+  /// only, passes and failures: a check that could not run is neither, and an
+  /// informational readout is not something that can pass.
   static String checksPassed(int passed, int total) =>
       '$passed of $total ${total == 1 ? 'check' : 'checks'} passed';
+
+  /// Shown instead of "0 of 0 checks passed" when nothing returned a verdict.
+  static const String checksNoneMeasured = 'No check returned a result';
 
   /// e.g. "2 checks could not be measured on this device".
   static String checksUnavailableCount(int count) =>
       '$count ${count == 1 ? 'check' : 'checks'} could not be measured on '
       'this device';
+
+  /// e.g. "2 checks could not be measured on this device" — the platform,
+  /// a permission or a setting on this phone stopped them, not the network.
+  static String checksNotMeasuredHere(int count) =>
+      '$count ${count == 1 ? 'check' : 'checks'} could not be measured on '
+      'this device';
+
+  /// e.g. "1 check could not be confirmed" — certificate dates that did not
+  /// fit this phone's clock. The clock or the network may be at fault, so
+  /// the line blames neither.
+  static String checksNotConfirmed(int count) =>
+      '$count ${count == 1 ? 'check' : 'checks'} could not be confirmed';
+
+  /// e.g. "4 checks did not travel over this Wi-Fi" — they went through a
+  /// VPN or over another network, so this Wi-Fi neither passed nor blocked
+  /// them.
+  static String checksNotOverWifi(int count) =>
+      '$count ${count == 1 ? 'check' : 'checks'} did not travel over this '
+      'Wi-Fi';
+
+  /// e.g. "This network blocked 2 checks".
+  static String checksBlockedByNetwork(int count) =>
+      'This network blocked $count ${count == 1 ? 'check' : 'checks'}';
 
   /// Score coverage, e.g. "Scored on 55 of 100 points of checks".
   static String scoreCoverage(int measuredWeight, int totalWeight) =>
@@ -395,10 +764,22 @@ abstract final class AppStrings {
   static String partialScore(String unmeasuredNames) =>
       'Partial — $unmeasuredNames could not be measured';
 
-  /// e.g. "Inconclusive — this network blocked 3 of 7 checks".
-  static String inconclusiveScore(int blocked, int total) =>
-      'Inconclusive — this network blocked $blocked of $total '
-      '${total == 1 ? 'check' : 'checks'}';
+  /// e.g. "Encryption verified but not graded: the WPA version was not
+  /// reported".
+  static String ungradedScore(String names) =>
+      '$names verified but not graded: the WPA version was not reported';
+
+  /// e.g. "Counted as zero — this network blocked DNS Integrity and TLS
+  /// Certificate". Says what happened to the score without a band word: the
+  /// verdict, not the score, says whether the network is secure.
+  static String blockedScore(String blockedNames) =>
+      'Counted as zero — this network blocked $blockedNames';
+
+  /// e.g. "Not scored — did not use this Wi-Fi: DNS Integrity, TLS
+  /// Certificate". These probes went through a VPN or over another network,
+  /// so they are neither counted as zero nor listed as unmeasurable here.
+  static String notOverWifiScore(String names) =>
+      'Not scored — did not use this Wi-Fi: $names';
 
   /// e.g. "Earned 26 of 30 score points".
   static String scoreEarned(int earned, int weight) =>
@@ -423,8 +804,9 @@ abstract final class AppStrings {
   static String channelOnBand(int channel, String band) =>
       'Channel $channel · $band';
 
-  /// e.g. "Measured at 14:03:27", from the result's own timestamp.
-  static String measuredAt(String time) => 'Measured at $time';
+  /// e.g. "Measured Dec 11, 2026 at 2:03 PM", from the result's own
+  /// timestamp. The date is part of it because a result can outlive its day.
+  static String measuredAt(String when) => 'Measured $when';
 
   /// e.g. "12 networks found".
   static String nearbyFoundCount(int count) =>
@@ -450,6 +832,16 @@ abstract final class AppStrings {
   /// e.g. "12 scans recorded".
   static String historyEntryCount(int count) =>
       '$count ${count == 1 ? 'scan' : 'scans'} recorded';
+
+  /// e.g. "5m ago", for a scan from the last hour.
+  static String historyMinutesAgo(int minutes) => '${minutes}m ago';
+
+  /// e.g. "3h ago", for a scan from the last day.
+  static String historyHoursAgo(int hours) => '${hours}h ago';
+
+  /// e.g. "Dec 11, 2026 at 2:03 PM"; both parts arrive already formatted for
+  /// the device's locale.
+  static String historyRecordedAt(String date, String time) => '$date at $time';
 
   /// Non-fatal warning shown after a successful scan whose entry would not save.
   static String historySaveFailed(String reason) =>

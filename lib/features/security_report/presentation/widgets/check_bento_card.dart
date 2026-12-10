@@ -3,16 +3,20 @@ import 'package:flutter/material.dart';
 import '../../../../core/common/widgets/luminous_border_card.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
-import '../../../wifi_scan/domain/entities/security_check.dart';
+import '../../../wifi_scan/presentation/verdict_copy.dart';
 import '../../domain/check_display_info.dart';
 
 /// Bento-style card for a single security check result.
 ///
-/// Renders every real outcome distinctly: a full pass is green, a pass that
-/// earned only part of its weight is amber and says so, a measured failure is
-/// red and carries its own remediation line, a probe that could not run is
-/// neutral grey, and a readout that is not a verdict — "no VPN tunnel is
-/// carrying traffic" — is grey too. Nothing but a measured full pass is green.
+/// Renders every real outcome distinctly, coloured by the tone the verdict
+/// gives the check, the same rule the dashboard uses. A pass is green, and a
+/// pass that earned only part of its weight says so with an outlined tick
+/// and its own badge; a warning — a portal, DNS filtering, legacy WPA, a
+/// proxy, an Enhanced Open pass — is amber; red is kept for what makes the
+/// network not secure, so a failure the verdict sets aside (latency, or TLS
+/// behind a sign-in page) is amber too. A probe that could not run is
+/// neutral grey, and so is a readout that is not a verdict — "no VPN tunnel
+/// is carrying traffic" is not a fault in the network.
 class CheckBentoCard extends StatelessWidget {
   const CheckBentoCard({super.key, required this.info});
 
@@ -20,15 +24,7 @@ class CheckBentoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = switch (info.status) {
-      SecurityCheckStatus.passed =>
-        info.isPartialCredit ? AppColors.riskyAmber : AppColors.safeGreen,
-      SecurityCheckStatus.failed => AppColors.dangerRed,
-      SecurityCheckStatus.unavailable => AppColors.textSecondary,
-      // Not running a VPN is not a fault in the network and carries no score
-      // weight, so it is never painted as one.
-      SecurityCheckStatus.informational => AppColors.textSecondary,
-    };
+    final color = VerdictCopy.checkToneColor(info.tone);
     final guidance = info.guidance;
 
     return LuminousBorderCard(
