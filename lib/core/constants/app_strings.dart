@@ -202,6 +202,18 @@ abstract final class AppStrings {
 
   static const String dashboardScanFailedTitle = 'Scan could not complete';
 
+  /// The system answered neither the permission prompt nor the permission
+  /// read, so no scan ran and there is no permission state to show.
+  static const String scanPermissionUnreadable =
+      'The system would not say whether SpotSafe may use location, so the '
+      'scan did not start and nothing was measured. Try again.';
+
+  /// The scan stopped on an error nothing anticipated, before it produced a
+  /// result.
+  static const String scanInterrupted =
+      'The scan stopped on an unexpected error before it produced a result, '
+      'so nothing was measured. Try again.';
+
   // ── Reports ───────────────────────────────────────────────────────────────
   static const String reportTitle = 'Security Report';
   static const String reportRunNewScan = 'Run New Scan';
