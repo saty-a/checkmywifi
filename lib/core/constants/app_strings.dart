@@ -865,12 +865,6 @@ abstract final class AppStrings {
   static String historySaveFailed(String reason) =>
       'This scan could not be added to history: $reason';
 
-  static const String scoreInconclusive = 'Inconclusive';
-
-  static String inconclusiveScore(int blocked, int total) =>
-      'Inconclusive — this network blocked $blocked of $total '
-      '${total == 1 ? 'check' : 'checks'}';
-
   static const String historyAverageScore = 'Average score';
 
   static String historyEntryCount(int count) =>

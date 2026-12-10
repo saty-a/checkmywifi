@@ -10,3 +10,10 @@ final class SecurityReportLoaded extends SecurityReportEvent {
   @override
   List<Object?> get props => [result];
 }
+
+/// The last scan failed, so the report it would have replaced is out of date.
+final class SecurityReportCleared extends SecurityReportEvent {
+  const SecurityReportCleared();
+  @override
+  List<Object?> get props => [];
+}

@@ -5,13 +5,17 @@ import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../domain/entities/scan_result.dart';
 import '../../domain/entities/security_check.dart';
+import '../../domain/entities/security_verdict.dart';
+import '../verdict_copy.dart';
 
 /// What this scan actually measured, in the words of the probes that measured
 /// it, plus the DNS and Evil Twin verdicts at a glance.
 ///
 /// Every line is traceable to one measurement: the headline counts the real
 /// check results, the body is the checks' own detail strings, and a check that
-/// could not run is shown neutrally rather than as a pass.
+/// could not run is shown neutrally rather than as a pass. Each line and tile
+/// takes its colour from the tone the verdict gives its check, the same rule
+/// the report's cards use, so a warning is amber here too.
 class SecurityInsightCard extends StatelessWidget {
   const SecurityInsightCard({
     super.key,
@@ -24,16 +28,11 @@ class SecurityInsightCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final score = scanResult.scoreValue;
-
-    // Same three-band mapping as the score circle and the history rows. With
-    // no score there is nothing to colour, so the card stays neutral — and a
-    // score this network left inconclusive is never painted green.
-    final accentColor = score == null
-        ? AppColors.textSecondary
-        : scanResult.score.isInconclusive
-            ? AppColors.riskyAmber
-            : AppColors.scoreColor(score);
+    // The verdict's colour, the same one the ring and the verdict card use,
+    // so the card can never look green beside a "not secure" answer. A score
+    // band would: it averages a WEP network up to "Safe".
+    final verdict = scanResult.verdict;
+    final accentColor = VerdictCopy.color(verdict.level);
 
     // Failures first — they are the part worth reading on the dashboard —
     // then the passes, then the readouts that are not verdicts at all.
@@ -42,7 +41,22 @@ class SecurityInsightCard extends StatelessWidget {
       ...scanResult.checks.where((c) => c.passed),
       ...scanResult.informationalChecks,
     ];
-    final unavailableCount = scanResult.unavailableCount;
+
+    // What could not run is split by who stopped it: this device's limits
+    // say nothing about the network, while a network that blocks probes is
+    // itself worth knowing. One mixed count blamed the phone for both. A
+    // certificate check whose dates did not fit the clock is counted apart,
+    // because the network can cause that, and a probe that went through a
+    // VPN or over mobile data is neither: this Wi-Fi did not block it.
+    final notMeasuredHere = scanResult.unmeasurableCount;
+    final notConfirmed = scanResult.unconfirmedCount;
+    final notOverWifi = scanResult.notOverWifiCount;
+    final blockedByNetwork = scanResult.blockedCount;
+    final measuredCount = scanResult.measuredCount;
+    final countStyle = Theme.of(context)
+        .textTheme
+        .labelSmall
+        ?.copyWith(color: AppColors.textSecondary);
 
     return Column(
       children: [
@@ -53,42 +67,69 @@ class SecurityInsightCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.shield_rounded, color: accentColor, size: 18),
-                    const SizedBox(width: 8),
-                    Text(
-                      AppStrings.dashboardInsightsTitle,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                // A Wrap, not a Row with a Spacer: on a 360 dp phone the
+                // title and "No check returned a result" do not fit on one
+                // line, and the Row overflowed. The badge sits at the end of
+                // the title's line when there is room and moves under it
+                // when there is not. The full width lets spaceBetween push
+                // it to the right edge, as the Spacer did.
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.shield_rounded,
+                              color: accentColor, size: 18),
+                          const SizedBox(width: 8),
+                          // Flexible so a large text size wraps the title
+                          // instead of cutting it off.
+                          Flexible(
+                            child: Text(
+                              AppStrings.dashboardInsightsTitle,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
                           ),
-                    ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: accentColor.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
+                        ],
                       ),
-                      // Counted from the real results, not a standing badge.
-                      child: Text(
-                        // Graded checks only: an informational readout is not
-                        // something that can pass, so counting it in the
-                        // denominator made "not running a VPN" look like a
-                        // failed check.
-                        AppStrings.checksPassed(
-                          scanResult.passedCount,
-                          scanResult.gradedCount,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: accentColor.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(10),
                         ),
-                        style:
-                            Theme.of(context).textTheme.labelSmall?.copyWith(
-                                  color: accentColor,
-                                  fontWeight: FontWeight.w700,
+                        // Counted from the real results, not a standing
+                        // badge.
+                        child: Text(
+                          // Passed out of measured: a check that could not
+                          // run is neither a pass nor a failure, and an
+                          // informational readout cannot pass at all, so
+                          // counting either in the denominator read as
+                          // failures that never happened.
+                          measuredCount == 0
+                              ? AppStrings.checksNoneMeasured
+                              : AppStrings.checksPassed(
+                                  scanResult.passedCount,
+                                  measuredCount,
                                 ),
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: accentColor,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 10),
 
@@ -103,17 +144,35 @@ class SecurityInsightCard extends StatelessWidget {
                   ...measured.map(
                     (check) => Padding(
                       padding: const EdgeInsets.only(bottom: 8),
-                      child: _MeasurementLine(check: check),
+                      child: _MeasurementLine(
+                        check: check,
+                        tone: verdict.toneOf(check),
+                      ),
                     ),
                   ),
 
-                if (unavailableCount > 0)
+                if (notMeasuredHere > 0)
                   Text(
-                    AppStrings.checksUnavailableCount(unavailableCount),
-                    style: Theme.of(context)
-                        .textTheme
-                        .labelSmall
-                        ?.copyWith(color: AppColors.textSecondary),
+                    AppStrings.checksNotMeasuredHere(notMeasuredHere),
+                    style: countStyle,
+                  ),
+
+                if (notConfirmed > 0)
+                  Text(
+                    AppStrings.checksNotConfirmed(notConfirmed),
+                    style: countStyle,
+                  ),
+
+                if (notOverWifi > 0)
+                  Text(
+                    AppStrings.checksNotOverWifi(notOverWifi),
+                    style: countStyle,
+                  ),
+
+                if (blockedByNetwork > 0)
+                  Text(
+                    AppStrings.checksBlockedByNetwork(blockedByNetwork),
+                    style: countStyle,
                   ),
 
                 if (scanResult.score.isPartial) ...[
@@ -156,16 +215,18 @@ class SecurityInsightCard extends StatelessWidget {
               child: _CheckRow(
                 label: AppStrings.reportCheckDns,
                 check: scanResult.checkOf(SecurityCheckKind.dns),
+                verdict: verdict,
               ),
             ),
             const SizedBox(width: 10),
-            // Evil Twin is a real heuristic now: it fails when the connected
-            // SSID is advertised by more than one BSSID, and reports itself
-            // unavailable where the radio cannot be read at all.
+            // Evil Twin is a real heuristic: it fails on signals an attacker
+            // produces and an ordinary dual-band or mesh network does not,
+            // and reports itself unavailable where the radio cannot be read.
             Expanded(
               child: _CheckRow(
                 label: AppStrings.reportCheckEvilTwin,
                 check: scanResult.checkOf(SecurityCheckKind.evilTwin),
+                verdict: verdict,
               ),
             ),
           ],
@@ -177,27 +238,23 @@ class SecurityInsightCard extends StatelessWidget {
 
 /// One measured check: its name, and the sentence the probe wrote about it.
 class _MeasurementLine extends StatelessWidget {
-  const _MeasurementLine({required this.check});
+  const _MeasurementLine({required this.check, required this.tone});
 
   final SecurityCheck check;
 
+  /// How the verdict reads this check. An informational readout is neutral:
+  /// painting it red turned "you are not running a VPN" into an alarm. A
+  /// pass the verdict still warns about — Enhanced Open — is amber, not a
+  /// green tick beside a warning.
+  final CheckTone tone;
+
   @override
   Widget build(BuildContext context) {
-    // An informational readout is neutral: it is not a failure, and painting
-    // it red turned "you are not running a VPN" into an alarm.
-    final (color, icon) = switch (check.status) {
-      SecurityCheckStatus.passed => (
-          AppColors.safeGreen,
-          Icons.check_rounded,
-        ),
-      SecurityCheckStatus.failed => (
-          AppColors.dangerRed,
-          Icons.priority_high_rounded,
-        ),
-      SecurityCheckStatus.unavailable || SecurityCheckStatus.informational => (
-          AppColors.textSecondary,
-          Icons.info_outline_rounded,
-        ),
+    final color = VerdictCopy.checkToneColor(tone);
+    final icon = switch (tone) {
+      CheckTone.good || CheckTone.partial => Icons.check_rounded,
+      CheckTone.caution || CheckTone.critical => Icons.priority_high_rounded,
+      CheckTone.neutral => Icons.info_outline_rounded,
     };
 
     return Row(
@@ -225,9 +282,15 @@ class _MeasurementLine extends StatelessWidget {
 }
 
 /// A single check tile with all three real outcomes. An unmeasured check is
-/// neutral grey — it is neither a green pass nor a red failure.
+/// neutral grey — it is neither a green pass nor a red failure. A failure is
+/// red only when the verdict counts it as critical; a warning-level one,
+/// such as DNS filtering, is amber, as it is on the report's card.
 class _CheckRow extends StatelessWidget {
-  const _CheckRow({required this.label, required this.check});
+  const _CheckRow({
+    required this.label,
+    required this.check,
+    required this.verdict,
+  });
 
   final String label;
 
@@ -235,32 +298,33 @@ class _CheckRow extends StatelessWidget {
   /// reported exactly like a check that could not be measured.
   final SecurityCheck? check;
 
+  final SecurityVerdict verdict;
+
   @override
   Widget build(BuildContext context) {
-    final (color, icon, status) = switch (check?.status) {
+    final current = check;
+    final color = VerdictCopy.checkToneColor(
+        current == null ? CheckTone.neutral : verdict.toneOf(current));
+    final (icon, status) = switch (current?.status) {
       SecurityCheckStatus.passed => (
-          AppColors.safeGreen,
           Icons.check_circle_rounded,
           AppStrings.checkPassed,
         ),
       SecurityCheckStatus.failed => (
-          AppColors.dangerRed,
           Icons.cancel_rounded,
           AppStrings.checkFailed,
         ),
       SecurityCheckStatus.unavailable || null => (
-          AppColors.textSecondary,
           Icons.help_outline_rounded,
           AppStrings.checkUnavailable,
         ),
       SecurityCheckStatus.informational => (
-          AppColors.textSecondary,
           Icons.info_outline_rounded,
-          check!.present == true
-              ? AppStrings.checkInUse
-              : check!.present == false
-                  ? AppStrings.checkNotInUse
-                  : AppStrings.checkStateUnknown,
+          switch (current?.present) {
+            true => AppStrings.checkInUse,
+            false => AppStrings.checkNotInUse,
+            null => AppStrings.checkStateUnknown,
+          },
         ),
     };
 

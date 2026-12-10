@@ -8,6 +8,7 @@ import '../../../../core/common/widgets/score_circle_widget.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/platform/system_settings.dart';
+import '../../../history/presentation/history_time_format.dart';
 import '../../domain/entities/scan_permission.dart';
 import '../../domain/entities/scan_result.dart';
 import '../../domain/entities/security_check.dart';
@@ -16,6 +17,8 @@ import '../widgets/action_buttons_row.dart';
 import '../widgets/network_stats_card.dart';
 import '../widgets/permission_notice.dart';
 import '../widgets/security_insight_card.dart';
+import '../widgets/verdict_card.dart';
+import '../verdict_copy.dart';
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({super.key});
@@ -37,10 +40,14 @@ class _DashboardPageState extends State<DashboardPage> {
     // scan here re-ran on every return to the Home tab and wrote a history
     // entry for navigation rather than for a measurement.
     //
-    // The permission prompt now lives in the bloc, so every screen can offer
-    // one — and a refusal narrows the scan instead of cancelling it.
+    // The first scan only reads the permission state; it never prompts.
+    // Onboarding has already asked, and asking again on every cold start
+    // re-prompted users who had just refused or chosen to continue without
+    // it — and on Android 11+ a second refusal is permanent, leaving only
+    // the system settings. A refusal narrows the scan instead of cancelling
+    // it, and the PermissionNotice button is where the prompt lives.
     if (context.read<WifiScanBloc>().state is WifiScanInitial) {
-      context.read<WifiScanBloc>().add(const WifiScanPermissionRequested());
+      context.read<WifiScanBloc>().add(const WifiScanStarted());
     }
   }
 
@@ -130,8 +137,13 @@ class _DashboardPageState extends State<DashboardPage> {
       body: SafeArea(
         child: BlocConsumer<WifiScanBloc, WifiScanState>(
           listener: (context, state) {
+            // A failed scan also drops the old result, so that a retry does
+            // not bring back a verdict about a network the phone may have
+            // left.
             if (state is WifiScanSuccess) {
               setState(() => _lastResult = state.result);
+            } else if (state is WifiScanFailure) {
+              setState(() => _lastResult = null);
             }
           },
           builder: (context, state) => switch (state) {
@@ -313,20 +325,12 @@ class _SuccessView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final score = result.scoreValue;
-    final inconclusive = result.score.isInconclusive;
+    final verdict = result.verdict;
 
-    // Nothing measurable means no colour and no verdict, not a red zero — and
-    // a score this network left inconclusive is never given a band.
-    final scoreColor = score == null
-        ? AppColors.textSecondary
-        : inconclusive
-            ? AppColors.riskyAmber
-            : AppColors.scoreColor(score);
-    final scoreLabel = score == null
-        ? AppStrings.dashboardScoreUnavailable
-        : inconclusive
-            ? AppStrings.scoreInconclusive
-            : AppColors.scoreLabel(score);
+    // The ring takes the verdict's colour, not the score band's: an average
+    // of 85 over a rejected certificate is drawn red, because the headline
+    // answer is "not secure" and the two must not disagree.
+    final verdictColor = VerdictCopy.color(verdict.level);
 
     return RefreshIndicator(
       onRefresh: onRefresh,
@@ -375,46 +379,66 @@ class _SuccessView extends StatelessWidget {
                   // Score hero
                   if (score == null)
                     const _IndeterminateScoreCircle(
-                        size: 200, spinning: false)
+                        size: 180, spinning: false)
                   else
-                    ScoreCircleWidget(score: score, size: 200),
+                    ScoreCircleWidget(
+                        score: score, size: 180, color: verdictColor),
+                  const SizedBox(height: 4),
+                  Text(
+                    score == null
+                        ? AppStrings.dashboardScoreUnavailable
+                        : AppStrings.scoreSecondaryLabel,
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelSmall
+                        ?.copyWith(color: AppColors.textSecondary),
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     // The data layer leaves the SSID null when the OS will not
                     // disclose it, so the fallback copy is decided here.
                     result.wifiInfo.ssid ?? AppStrings.dashboardUnknownNetwork,
                     style: Theme.of(context).textTheme.titleLarge,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 4),
+                  // A date and time rather than "5m ago", which would go
+                  // wrong while the page stays open.
+                  Text(
+                    AppStrings.measuredAt(HistoryTimeFormat.full(
+                      result.timestamp,
+                      MaterialLocalizations.of(context),
+                      alwaysUse24HourFormat:
+                          MediaQuery.alwaysUse24HourFormatOf(context),
+                    )),
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelSmall
+                        ?.copyWith(color: AppColors.textSecondary),
                   ),
                   const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: scoreColor.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      scoreLabel,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                            color: scoreColor,
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                  ),
+                  VerdictChip(level: verdict.level),
+                  const SizedBox(height: 16),
 
-                  // Says how many checks this network itself stopped, so the
-                  // figure above cannot read as a clean bill of health.
-                  if (inconclusive) ...[
+                  // The answer to the question the user opened the app with.
+                  // When the network blocked a check the verdict depends on,
+                  // it says so itself; a second, amber "Inconclusive" line
+                  // here only repeated it — or, for a blocked latency probe
+                  // the verdict ignores, contradicted a "Secure" headline.
+                  // The blocked count is in the card below.
+                  VerdictCard(verdict: verdict, onTap: onViewReport),
+
+                  // Names a verdict that was measured but could not be graded.
+                  if (result.score.ungraded.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(
-                      AppStrings.inconclusiveScore(
-                        result.score.blockedByNetwork.length,
-                        result.gradedCount,
+                      AppStrings.ungradedScore(
+                        result.score.ungraded.map(_kindLabel).join(', '),
                       ),
                       style: Theme.of(context)
                           .textTheme
                           .labelSmall
-                          ?.copyWith(color: AppColors.riskyAmber),
+                          ?.copyWith(color: AppColors.textSecondary),
                       textAlign: TextAlign.center,
                     ),
                   ],
@@ -544,6 +568,7 @@ class _FailureView extends StatelessWidget {
               PermissionNotice(
                 permission: permission,
                 onGrantPermission: onGrantPermission,
+                scanRan: false,
               ),
             ],
           ],
