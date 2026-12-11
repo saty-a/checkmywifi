@@ -5,9 +5,10 @@
     <!-- Required on Android 9+ for SSID access -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
-    <!-- Required on Android 13+ for nearby WiFi devices (BSSID scan) -->
-    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
-        android:usesPermissionFlags="neverForLocation"/>
+    <!-- NEARBY_WIFI_DEVICES is deliberately not declared. It gates Wi-Fi
+         Aware, Wi-Fi Direct, RTT and local-only hotspots, never scan results
+         or the connected network's name and BSSID, which still need precise
+         location on Android 13 and later. -->
     <!-- Internet for HTTP/DNS checks -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
@@ -20,7 +21,7 @@
          cleartext by default, so res/xml/network_security_config.xml keeps
          that default for every host and exempts only the one probe host. -->
     <application
-        android:label="checkmywifi"
+        android:label="SpotSafe"
         android:name="${applicationName}"
         android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher">

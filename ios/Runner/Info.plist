@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Checkmywifi</string>
+	<string>SpotSafe</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -45,19 +45,40 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
-	<!-- Location permission: required for SSID/BSSID access on iOS 13+ -->
+	<!-- Added by Flutter's UIScene migration; AppDelegate.swift registers the
+	     plugins and the connection channel from the implicit engine. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneClassName</key>
+					<string>UIWindowScene</string>
+					<key>UISceneConfigurationName</key>
+					<string>flutter</string>
+					<key>UISceneDelegateClassName</key>
+					<string>FlutterSceneDelegate</string>
+					<key>UISceneStoryboardFile</key>
+					<string>Main</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
+	<!-- NEHotspotNetwork.fetchCurrent returns the connected network's name,
+	     BSSID and security type only to an app with precise When-In-Use
+	     location (and the wifi-info entitlement). The app never asks for
+	     Always, and never needs a local-network prompt: every probe goes to
+	     a public internet host. -->
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>SpotSafe needs your location to read the current WiFi network name.</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>SpotSafe needs location access to analyze nearby WiFi networks.</string>
+	<string>iOS shares the name and security type of the Wi-Fi you are connected to only with apps that have precise location access. SpotSafe uses it to check whether this Wi-Fi is secure, and never reads or stores where you are.</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>wifi</string>
 	</array>
-	<!-- Required by iOS 14+ before any connection to a LAN address. The
-	     latency probe and the gateway read both touch the local network. -->
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>SpotSafe measures the round-trip time to your router to report the real quality of this network.</string>
 	<!-- The captive-portal probe must be plain http://: a portal cannot
 	     intercept https:// without raising a certificate error, so an https
 	     probe would hide it. App Transport Security blocks cleartext by
