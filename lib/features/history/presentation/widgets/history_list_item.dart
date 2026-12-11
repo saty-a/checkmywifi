@@ -4,7 +4,9 @@ import '../../../../core/common/widgets/luminous_border_card.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../wifi_scan/domain/wifi_capability_parser.dart';
+import '../../../wifi_scan/presentation/verdict_copy.dart';
 import '../../domain/entities/scan_history_entry.dart';
+import '../history_time_format.dart';
 
 /// Single row in the history list with luminous accent border.
 ///
@@ -21,11 +23,24 @@ class HistoryListItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final score = entry.score;
-    final color =
-        score == null ? AppColors.textSecondary : AppColors.scoreColor(score);
-    final label =
-        score == null ? AppStrings.dashboardNotMeasured : AppColors.scoreLabel(score);
+    final verdict = entry.verdict;
+    // Colour and label come from the verdict the scan recorded, never from the
+    // score band: a band once called a WEP network "Safe". An older entry with
+    // only a number stays neutral grey and says so.
+    final color = verdict == null
+        ? AppColors.textSecondary
+        : VerdictCopy.color(verdict);
+    final label = verdict != null
+        ? VerdictCopy.chip(verdict)
+        : score == null
+            ? AppStrings.dashboardNotMeasured
+            : AppStrings.historyNoVerdict;
     final meta = _metaLine();
+    final recordedAt = HistoryTimeFormat.short(
+      entry.timestamp,
+      DateTime.now(),
+      MaterialLocalizations.of(context),
+    );
 
     final card = LuminousBorderCard(
       accentColor: color,
@@ -56,7 +71,7 @@ class HistoryListItem extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${_formatDate(entry.timestamp)} · '
+                  '$recordedAt · '
                   '${entry.securityType ?? AppStrings.historySecurityUnavailable}',
                   style: Theme.of(context).textTheme.bodySmall,
                   overflow: TextOverflow.ellipsis,
@@ -125,13 +140,5 @@ class HistoryListItem extends StatelessWidget {
         entry.band!,
     ];
     return parts.isEmpty ? null : parts.join(' · ');
-  }
-
-  String _formatDate(DateTime dt) {
-    final now = DateTime.now();
-    final diff = now.difference(dt);
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    return '${dt.day}/${dt.month}/${dt.year}';
   }
 }

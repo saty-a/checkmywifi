@@ -864,9 +864,4 @@ abstract final class AppStrings {
   /// Non-fatal warning shown after a successful scan whose entry would not save.
   static String historySaveFailed(String reason) =>
       'This scan could not be added to history: $reason';
-
-  static const String historyAverageScore = 'Average score';
-
-  static String historyEntryCount(int count) =>
-      '$count ${count == 1 ? 'scan' : 'scans'} recorded';
 }
