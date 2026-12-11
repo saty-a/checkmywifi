@@ -19,27 +19,32 @@ abstract final class AppStrings {
   static const String onboardingNext = 'Next';
   static const String onboardingGetStarted = 'Get Started';
 
-  static const String onboarding1Title = 'Your Safety Score';
+  static const String onboarding1Title = 'Is This Wi-Fi Secure?';
   static const String onboarding1Body =
-      'Each scan scores the network out of 100 — but only on the checks that '
-      'could actually run here. Anything SpotSafe cannot measure is left out '
-      'of the score and named, never counted as safe.';
+      'Each scan answers that first — secure, use with caution, not secure, '
+      'or could not confirm — and says why. The score out of 100 leaves out '
+      'checks this phone cannot run and checks that did not travel over this '
+      'Wi-Fi. Checks the network blocks count as zero. Anything SpotSafe '
+      'cannot measure is named, never counted as safe.';
 
   static const String onboarding2Title = 'Real Encryption, Read From the Air';
   static const String onboarding2Body =
-      'On Android, SpotSafe reads the access point’s own advertised '
-      'capabilities to report the real security type and cipher — WPA3-SAE, '
-      'WPA2-PSK, WEP or open. Apple does not expose this on iPhone, so there '
-      'it is reported as unavailable rather than guessed.';
+      'SpotSafe asks your phone which security this connection actually uses '
+      '— WPA3, WPA2, WEP or open — and checks it against what the access '
+      'point advertises. iPhone says only open, WEP, personal or enterprise, '
+      'so there the WPA version is named as not reported rather than guessed.';
 
   static const String onboarding3Title = 'What SpotSafe Checks';
+  /// "Where your phone allows": iPhone gives no app a list of nearby access
+  /// points, Android gives it only with precise location, and either may
+  /// withhold the security type.
   static const String onboarding3Body =
-      'Seven checks per scan: link encryption, duplicate access points '
-      'advertising your network, captive portals, DNS tampering, the TLS '
-      'certificate of a live connection, round-trip latency, and whether a VPN '
-      'tunnel is active. Each one reports exactly what it saw.';
+      'Where your phone allows, each scan checks encryption, lookalike access '
+      'points (Android only), captive portals, DNS tampering, the TLS '
+      'certificate of a live connection and latency, and reports whether a '
+      'VPN or a proxy is in use.';
   static const String onboarding3Checks = 'Encryption · Evil Twin · '
-      'Captive Portal · DNS · Certificate · Latency · VPN';
+      'Captive Portal · DNS · Certificate · Latency · VPN · Proxy';
 
   static const String onboarding4Title = 'One Permission Needed';
   /// Precise on both platforms: Android 12+ offers "Approximate" too, and
@@ -497,6 +502,11 @@ abstract final class AppStrings {
   static const String verdictInconclusiveMeaning =
       'A check the answer depends on gave no clear result for this Wi-Fi, so '
       'SpotSafe does not guess.';
+
+  /// Under the onboarding example score, which is a drawing, not a reading.
+  static const String scoreExampleCaption =
+      'Example score: detail behind the answer, never the answer itself. '
+      'Nothing has been measured yet.';
   /// Conditional on purpose: an ad blocker or firewall app that uses the VPN
   /// slot filters traffic on the phone and sends it out over the Wi-Fi
   /// unencrypted, and the system reports it as a VPN all the same.
@@ -648,13 +658,17 @@ abstract final class AppStrings {
   static const String historyNoDataBody =
       'Scans you run appear here, with the score and the network they were '
       'taken on.';
-  static const String historyAverageScore = 'Average score';
   static const String historyIntegrityRating = 'Integrity Rating';
   static const String historyFeaturedLabel = 'Best Connection';
   static const String historyDetails = 'Details';
   static const String historyRecordedLabel = 'Recorded';
   static const String historyScoreUnavailable = 'No score recorded';
   static const String historySecurityUnavailable = 'Security type unavailable';
+  static const String historyVerdictLabel = 'Verdict';
+
+  /// Entries saved before the verdict existed recorded only a number.
+  static const String historyNoVerdict = 'Score only';
+  static const String historyNoVerdictDetail = 'Not recorded (older scan)';
   static const String historyTrendFlat = 'No change in average score';
   static const String historyTrendUnavailable =
       'Not enough scans yet to show a trend';
@@ -728,10 +742,13 @@ abstract final class AppStrings {
   /// Shown instead of "0 of 0 checks passed" when nothing returned a verdict.
   static const String checksNoneMeasured = 'No check returned a result';
 
-  /// e.g. "2 checks could not be measured on this device".
+  /// e.g. "2 checks could not be measured". Says nothing about why, because
+  /// the count it is given can mix this device's limits with checks the
+  /// network blocked; where the causes are known apart, use
+  /// [checksNotMeasuredHere], [checksNotConfirmed], [checksNotOverWifi] and
+  /// [checksBlockedByNetwork].
   static String checksUnavailableCount(int count) =>
-      '$count ${count == 1 ? 'check' : 'checks'} could not be measured on '
-      'this device';
+      '$count ${count == 1 ? 'check' : 'checks'} could not be measured';
 
   /// e.g. "2 checks could not be measured on this device" — the platform,
   /// a permission or a setting on this phone stopped them, not the network.
@@ -829,9 +846,10 @@ abstract final class AppStrings {
   static String historyTrendDown(int points) =>
       '-$points pts vs earlier scans';
 
-  /// e.g. "12 scans recorded".
-  static String historyEntryCount(int count) =>
-      '$count ${count == 1 ? 'scan' : 'scans'} recorded';
+  /// e.g. "Average of 3 scored scans". Counts only the scans the average was
+  /// taken over: the list below also shows scans that recorded no score.
+  static String historyAverageOfScored(int count) =>
+      'Average of $count scored ${count == 1 ? 'scan' : 'scans'}';
 
   /// e.g. "5m ago", for a scan from the last hour.
   static String historyMinutesAgo(int minutes) => '${minutes}m ago';

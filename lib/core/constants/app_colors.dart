@@ -39,17 +39,14 @@ abstract final class AppColors {
   ];
 
   // ── Score color helper ────────────────────────────────────────────────────
-  /// Returns the status color for a given security score.
+  /// A green/amber/red band for a bare score. Never the headline: an average
+  /// can hide the one finding that matters, so every screen colours what it
+  /// shows from the verdict (VerdictCopy.color) and draws a score without a
+  /// verdict in a neutral tone. The band words that used to go with it
+  /// ("Safe", "Risky", "Dangerous") were removed for the same reason.
   static Color scoreColor(int score) {
     if (score > 70) return safeGreen;
     if (score > 40) return riskyAmber;
     return dangerRed;
-  }
-
-  /// Returns a human-readable label for a security score.
-  static String scoreLabel(int score) {
-    if (score > 70) return 'Safe';
-    if (score > 40) return 'Risky';
-    return 'Dangerous';
   }
 }

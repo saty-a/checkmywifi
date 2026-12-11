@@ -4,9 +4,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../wifi_scan/domain/wifi_capability_parser.dart';
+import '../../../wifi_scan/presentation/verdict_copy.dart';
 import '../../../wifi_scan/presentation/bloc/wifi_scan_bloc.dart';
 import '../../domain/entities/scan_history_entry.dart';
 import '../bloc/history_bloc.dart';
+import '../history_stats.dart';
+import '../history_time_format.dart';
 import '../widgets/history_list_item.dart';
 import '../widgets/trend_gauge_widget.dart';
 
@@ -23,7 +26,8 @@ class _HistoryPageState extends State<HistoryPage> {
     super.initState();
     // The bloc is provided by the shell and survives tab changes, so reloading
     // on every mount would just re-read the same list; a scan completed while
-    // this page was off screen arrives through the WifiScanBloc listener below.
+    // this page was off screen arrives through the shell's WifiScanBloc
+    // listener in app_router.dart.
     if (context.read<HistoryBloc>().state is HistoryInitial) {
       context.read<HistoryBloc>().add(const HistoryLoadRequested());
     }
@@ -35,18 +39,19 @@ class _HistoryPageState extends State<HistoryPage> {
       body: SafeArea(
         child: MultiBlocListener(
           listeners: [
-            // A scan run on the dashboard writes a new entry; pull it in here
-            // instead of waiting for a remount that may never happen.
-            BlocListener<WifiScanBloc, WifiScanState>(
-              listenWhen: (_, current) =>
-                  current is WifiScanSuccess && current.historySaved,
-              listener: (context, _) =>
-                  context.read<HistoryBloc>().add(const HistoryLoadRequested()),
-            ),
+            // A scan that writes a new entry is pulled in by the shell's
+            // WifiScanBloc listener in app_router.dart, mounted or not; a
+            // second listener here reloaded the list twice.
             BlocListener<HistoryBloc, HistoryState>(
               listenWhen: (_, current) =>
                   current is HistoryLoaded && current.justCleared,
               listener: (context, _) {
+                // The scan bloc's duplicate filter still remembers the entry
+                // the erase just deleted; without this, rescanning the same
+                // network inside two minutes would save nothing and History
+                // would stay empty. Sent only once the erase has succeeded, so
+                // a failed erase keeps the filter that matches what is stored.
+                context.read<WifiScanBloc>().add(const WifiScanHistoryCleared());
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text(AppStrings.historyCleared)),
                 );
@@ -79,7 +84,7 @@ class _LoadedView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final stats = _HistoryStats.from(entries);
+    final stats = HistoryStats.from(entries);
 
     return RefreshIndicator(
       color: AppColors.safeGreen,
@@ -160,65 +165,6 @@ class _LoadedView extends StatelessWidget {
   }
 }
 
-/// Averages and trend over the stored scans.
-///
-/// Entries that recorded no score are skipped rather than counted as zero, and
-/// the trend is only computed once there are enough scored entries to split
-/// into a recent and an earlier half — below that it stays null and the gauge
-/// says there is no trend to report.
-class _HistoryStats {
-  const _HistoryStats({
-    required this.averageScore,
-    required this.trendPoints,
-    required this.scoredCount,
-    required this.best,
-  });
-
-  factory _HistoryStats.from(List<ScanHistoryEntry> entries) {
-    final scored = entries.where((e) => e.score != null).toList()
-      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-
-    if (scored.isEmpty) {
-      return const _HistoryStats(
-        averageScore: null,
-        trendPoints: null,
-        scoredCount: 0,
-        best: null,
-      );
-    }
-
-    final average = _mean(scored).round();
-    final best = scored.reduce((a, b) => a.score! >= b.score! ? a : b);
-
-    // Fewer than four scored scans cannot support a trend: two halves of one
-    // sample each is noise, and a single entry has nothing to compare against.
-    int? trend;
-    if (scored.length >= _minimumTrendSamples) {
-      final half = scored.length ~/ 2;
-      final recent = _mean(scored.take(half).toList());
-      final older = _mean(scored.skip(half).toList());
-      trend = (recent - older).round();
-    }
-
-    return _HistoryStats(
-      averageScore: average,
-      trendPoints: trend,
-      scoredCount: scored.length,
-      best: best,
-    );
-  }
-
-  static const int _minimumTrendSamples = 4;
-
-  final int? averageScore;
-  final int? trendPoints;
-  final int scoredCount;
-  final ScanHistoryEntry? best;
-
-  static double _mean(List<ScanHistoryEntry> entries) =>
-      entries.map((e) => e.score!).reduce((a, b) => a + b) / entries.length;
-}
-
 class _Header extends StatelessWidget {
   const _Header({required this.canClear});
 
@@ -283,7 +229,10 @@ class _FeaturedCard extends StatelessWidget {
   Widget build(BuildContext context) {
     // Only ever built for an entry that recorded a score.
     final score = entry.score!;
-    final color = AppColors.scoreColor(score);
+    final verdict = entry.verdict;
+    final color = verdict == null
+        ? AppColors.textSecondary
+        : VerdictCopy.color(verdict);
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -344,7 +293,9 @@ class _FeaturedCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
-              AppColors.scoreLabel(score),
+              verdict == null
+                  ? AppStrings.historyNoVerdict
+                  : VerdictCopy.chip(verdict),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: color,
                     fontWeight: FontWeight.w700,
@@ -372,8 +323,13 @@ class _EntryDetailSheet extends StatelessWidget {
         AppStrings.historyIntegrityRating,
         score == null
             ? AppStrings.historyScoreUnavailable
-            : '$score${AppStrings.dashboardScoreOutOf} '
-                '(${AppColors.scoreLabel(score)})',
+            : '$score${AppStrings.dashboardScoreOutOf}',
+      ),
+      (
+        AppStrings.historyVerdictLabel,
+        entry.verdict == null
+            ? AppStrings.historyNoVerdictDetail
+            : VerdictCopy.chip(entry.verdict!),
       ),
       (
         AppStrings.dashboardSecurityLabel,
@@ -402,8 +358,14 @@ class _EntryDetailSheet extends StatelessWidget {
           AppStrings.checkUnavailable,
           AppStrings.checksUnavailableCount(entry.checksUnavailable),
         ),
-      (AppStrings.historyRecordedLabel,
-          entry.timestamp.toLocal().toString()),
+      (
+        AppStrings.historyRecordedLabel,
+        HistoryTimeFormat.full(
+          entry.timestamp,
+          MaterialLocalizations.of(context),
+          alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+        ),
+      ),
     ];
 
     return SafeArea(
