@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 
 import 'security_check.dart';
+import 'security_verdict.dart';
 import 'wifi_info.dart';
 
 /// A security score and an honest account of what it was computed from.
@@ -17,6 +18,7 @@ class SecurityScore extends Equatable {
     required this.totalWeight,
     required this.unmeasured,
     this.blockedByNetwork = const <SecurityCheckKind>[],
+    this.ungraded = const <SecurityCheckKind>[],
   });
 
   /// Nothing measurable: no score exists.
@@ -24,6 +26,7 @@ class SecurityScore extends Equatable {
     required this.totalWeight,
     required this.unmeasured,
     this.blockedByNetwork = const <SecurityCheckKind>[],
+    this.ungraded = const <SecurityCheckKind>[],
   })  : value = null,
         measuredWeight = 0;
 
@@ -38,18 +41,31 @@ class SecurityScore extends Equatable {
   /// Weight of every check SpotSafe can run, measurable or not.
   final int totalWeight;
 
-  /// Kinds excluded from the score because this platform or this device's
-  /// permissions made them impossible — never because the network blocked them.
+  /// Kinds excluded from the score because this device could not measure
+  /// them — the platform has no API, a permission was not granted, the clock
+  /// is wrong — or because they never returned a verdict at all. Never
+  /// because the network blocked them, and never a weightless kind, which
+  /// could not have changed the number anyway.
   final List<SecurityCheckKind> unmeasured;
 
-  /// Kinds whose probe the network itself prevented. They keep their weight and
-  /// earn none of it, so a network that blocks the most checks cannot score
-  /// best; [isInconclusive] tells the UI to say so instead of printing a band.
+  /// Kinds whose probe the network itself prevented, plus any probe that
+  /// could not run without saying why. They keep their weight and earn none
+  /// of it, so a network that blocks the most checks cannot score best;
+  /// [isInconclusive] tells the UI to say so.
   final List<SecurityCheckKind> blockedByNetwork;
 
-  /// True when every check SpotSafe knows about returned a verdict.
+  /// Kinds whose verdict was measured but whose grade could not be — iOS
+  /// reports "WPA/WPA2/WPA3 Personal" without saying which. Excluded from both
+  /// sides of the ratio, like [unmeasured], but the check itself is real and
+  /// is rendered as a pass, not as "could not be measured".
+  final List<SecurityCheckKind> ungraded;
+
+  /// True when every check SpotSafe knows about returned a graded verdict.
   bool get isComplete =>
-      value != null && unmeasured.isEmpty && blockedByNetwork.isEmpty;
+      value != null &&
+      unmeasured.isEmpty &&
+      blockedByNetwork.isEmpty &&
+      ungraded.isEmpty;
 
   /// True when a score exists but some checks could not run at all (every iOS
   /// device, where the radio data Apple withholds makes encryption and
@@ -64,8 +80,14 @@ class SecurityScore extends Equatable {
   double get coverage => totalWeight == 0 ? 0 : measuredWeight / totalWeight;
 
   @override
-  List<Object?> get props =>
-      [value, measuredWeight, totalWeight, unmeasured, blockedByNetwork];
+  List<Object?> get props => [
+        value,
+        measuredWeight,
+        totalWeight,
+        unmeasured,
+        blockedByNetwork,
+        ungraded,
+      ];
 }
 
 /// The complete result of a WiFi security scan.
@@ -74,20 +96,26 @@ class ScanResult extends Equatable {
     required this.wifiInfo,
     required this.checks,
     required this.score,
+    required this.verdict,
     required this.timestamp,
   });
 
   final WifiInfo wifiInfo;
   final List<SecurityCheck> checks;
   final SecurityScore score;
+
+  /// The headline answer — secure, caution, not secure or inconclusive —
+  /// decided from the findings themselves rather than from [score].
+  final SecurityVerdict verdict;
+
   final DateTime timestamp;
 
   /// 0–100, or null when nothing could be measured.
   int? get scoreValue => score.value;
 
-  /// The checks that are graded at all. An informational readout — "no VPN
-  /// tunnel is carrying traffic" — is excluded, so simply not running a VPN
-  /// can no longer drag the headline "n of m checks passed" figure down.
+  /// The checks that are graded at all: every verdict, plus every check that
+  /// could not run. An informational readout — "no VPN tunnel is carrying
+  /// traffic" — is excluded.
   List<SecurityCheck> get gradedChecks =>
       checks.where((c) => !c.informational).toList(growable: false);
 
@@ -99,14 +127,75 @@ class ScanResult extends Equatable {
   List<SecurityCheck> get informationalChecks =>
       checks.where((c) => c.informational).toList(growable: false);
 
-  /// Denominator of the headline tally: the graded checks only.
   int get gradedCount => gradedChecks.length;
+
+  /// Denominator of the headline tally "n of m checks passed": the checks
+  /// that returned a verdict. A check that could not run is neither a pass
+  /// nor a failure, so counting it here made an iPhone on which everything
+  /// measurable passed read "4 of 6 checks passed", as if two had failed.
+  /// What could not run is told apart by [unmeasurableCount],
+  /// [unconfirmedCount], [notOverWifiCount] and [blockedCount].
+  int get measuredCount => measuredChecks.length;
 
   int get passedCount => checks.where((c) => c.passed).length;
 
   int get failedCount => checks.where((c) => c.failed).length;
 
+  /// Every check that could not run, whatever stopped it. It mixes the
+  /// device's limits with the network's blocking, so screens that can tell
+  /// them apart show [unmeasurableCount], [unconfirmedCount],
+  /// [notOverWifiCount] and [blockedCount] instead. Those four add up to
+  /// this one.
   int get unavailableCount => checks.where((c) => c.unavailable).length;
+
+  /// Checks this device could not measure: the platform has no API for
+  /// them, a permission was not granted, or a setting on this phone, such as
+  /// Private DNS, kept the probe away from this network. They say nothing
+  /// about the network, and the score excludes them.
+  int get unmeasurableCount => checks
+      .where((c) =>
+          c.unavailable &&
+          switch (c.cause) {
+            UnavailableCause.platform || UnavailableCause.permission => true,
+            UnavailableCause.device => !_datesMismatch(c),
+            UnavailableCause.network ||
+            UnavailableCause.notOverWifi ||
+            null =>
+              false,
+          })
+      .length;
+
+  /// Checks whose result could not be trusted either way: certificate dates
+  /// that did not fit this phone's clock. A wrong clock causes that, and so
+  /// does a network that presents fake certificates, so these are not
+  /// counted as a limit of the device. The score excludes them.
+  int get unconfirmedCount => checks.where(_datesMismatch).length;
+
+  /// The certificate check is the only one that compares dates from the
+  /// network with this phone's clock, so it is the only one whose device
+  /// cause the network can produce.
+  static bool _datesMismatch(SecurityCheck c) =>
+      c.unavailable &&
+      c.kind == SecurityCheckKind.tls &&
+      c.cause == UnavailableCause.device;
+
+  /// Checks that travelled through a VPN or over another network instead of
+  /// this Wi-Fi. They are neither the device's limits nor the network's
+  /// blocking, so they are counted apart from both, and the score excludes
+  /// them.
+  int get notOverWifiCount => checks
+      .where(
+          (c) => c.unavailable && c.cause == UnavailableCause.notOverWifi)
+      .length;
+
+  /// Checks this network stopped from completing. A check that could not run
+  /// without saying why is counted here too, as the score counts it: as
+  /// zero, not as a limit of the device.
+  int get blockedCount => checks
+      .where((c) =>
+          c.unavailable &&
+          (c.cause == UnavailableCause.network || c.cause == null))
+      .length;
 
   /// Looks a check up by what it measures. Null when the check was not emitted.
   SecurityCheck? checkOf(SecurityCheckKind kind) {
@@ -117,5 +206,5 @@ class ScanResult extends Equatable {
   }
 
   @override
-  List<Object?> get props => [wifiInfo, checks, score, timestamp];
+  List<Object?> get props => [wifiInfo, checks, score, verdict, timestamp];
 }

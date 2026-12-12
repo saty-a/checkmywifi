@@ -10,8 +10,11 @@ abstract interface class ScanPermissionGate {
   /// Reads the current state without prompting.
   Future<ScanPermission> read();
 
-  /// Fires the real system prompt and reports exactly what came back. When the
-  /// location *service* is off it reports that instead, because no permission
-  /// grant can substitute for a device-wide switch.
+  /// Fires the real system prompt, then reports the status as it stands once
+  /// the prompt has closed. The status is read back rather than taken from
+  /// the prompt's own answer, because on Android that answer can say
+  /// "granted" for approximate location, which the radio read cannot use.
+  /// When the location *service* is off it reports that instead, because no
+  /// permission grant can substitute for a device-wide switch.
   Future<ScanPermission> request();
 }
