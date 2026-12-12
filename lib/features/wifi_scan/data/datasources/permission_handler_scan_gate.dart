@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:flutter/services.dart';
 import 'package:injectable/injectable.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -8,87 +7,69 @@ import '../../domain/repositories/scan_permission_gate.dart';
 
 /// [ScanPermissionGate] over `permission_handler`.
 ///
-/// `wifi_scan` gates only on ACCESS_FINE/COARSE_LOCATION plus "location
-/// services enabled" and never checks NEARBY_WIFI_DEVICES, so location is what
-/// actually decides whether the radio read works. Nearby-Wi-Fi-devices is
-/// requested alongside it on Android 13+ because the manifest declares it and
-/// the user should be asked once, not twice.
+/// Location is the only permission it asks for, on both platforms.
+/// `wifi_scan` gates only on location plus "location services enabled", and
+/// from Android 10 on, scan results and the connected network's SSID/BSSID
+/// need fine location whatever else is granted. NEARBY_WIFI_DEVICES is not
+/// consulted:
+/// it covers Wi-Fi Aware, Wi-Fi Direct, RTT and local-only hotspots, not the
+/// reads SpotSafe makes, and below Android 13 `permission_handler` has no
+/// manifest name for it, so it reports it refused without ever showing a
+/// dialog. Requiring it made every phone on Android 12 or older look
+/// permanently unable to scan.
 @LazySingleton(as: ScanPermissionGate)
 class PermissionHandlerScanGate implements ScanPermissionGate {
   const PermissionHandlerScanGate();
 
-  /// iOS has no nearby-devices permission at all, so the list is location-only
-  /// there rather than a request that silently resolves to "granted".
-  List<ScanPermissionKind> get _required => <ScanPermissionKind>[
-        ScanPermissionKind.location,
-        if (Platform.isAndroid) ScanPermissionKind.nearbyWifiDevices,
-      ];
+  /// While-in-use is all the scan needs; SpotSafe never reads location in the
+  /// background.
+  static const PermissionWithService _location = Permission.locationWhenInUse;
+
+  static const ScanPermission _serviceOff = ScanPermission(
+    granted: false,
+    problem: ScanPermissionProblem.serviceOff,
+  );
 
   @override
   Future<ScanPermission> read() async {
-    if (!await Permission.locationWhenInUse.serviceStatus.isEnabled) {
-      return const ScanPermission(
-        granted: false,
-        problem: ScanPermissionProblem.serviceOff,
-      );
-    }
-
-    final missing = <ScanPermissionKind>[];
-    var permanent = false;
-    for (final kind in _required) {
-      final status = await _permissionOf(kind).status;
-      if (_isUsable(status)) continue;
-      missing.add(kind);
-      if (status.isPermanentlyDenied || status.isRestricted) permanent = true;
-    }
-
-    return _statusFrom(missing, permanent);
+    if (!await _location.serviceStatus.isEnabled) return _serviceOff;
+    return _fromStatus(await _location.status);
   }
 
   @override
   Future<ScanPermission> request() async {
     // The service is a device-wide switch: prompting for a permission cannot
     // turn it on, so saying so beats a dialog that changes nothing.
-    if (!await Permission.locationWhenInUse.serviceStatus.isEnabled) {
-      return const ScanPermission(
-        granted: false,
-        problem: ScanPermissionProblem.serviceOff,
-      );
+    if (!await _location.serviceStatus.isEnabled) return _serviceOff;
+
+    try {
+      await _location.request();
+    } on PlatformException {
+      // "A request for permissions is already running", or no activity to
+      // show the dialog on. Either way the dialog's answer is not ours to
+      // report, but the current status still is, and it is read below.
     }
 
-    final kinds = _required;
-    final results =
-        await kinds.map(_permissionOf).toList(growable: false).request();
-
-    final missing = <ScanPermissionKind>[];
-    var permanent = false;
-    for (final kind in kinds) {
-      final status = results[_permissionOf(kind)] ?? PermissionStatus.denied;
-      if (_isUsable(status)) continue;
-      missing.add(kind);
-      if (status.isPermanentlyDenied || status.isRestricted) permanent = true;
-    }
-
-    return _statusFrom(missing, permanent);
+    // The status is read again rather than trusting what request() returned.
+    // On Android, permission_handler answers a location request with the
+    // COARSE result, so a user who picks "Approximate" gets "granted" back.
+    // The status check requires FINE as well, and FINE is what scan results
+    // and the network's name need from Android 10 on. On iPhone the status
+    // is the same answer the prompt gave.
+    return _fromStatus(await _location.status);
   }
 
-  static ScanPermission _statusFrom(
-      List<ScanPermissionKind> missing, bool permanent) {
-    if (missing.isEmpty) return const ScanPermission.granted();
+  static ScanPermission _fromStatus(PermissionStatus status) {
+    if (_isUsable(status)) return const ScanPermission.granted();
     return ScanPermission(
       granted: false,
-      problem: permanent
+      problem: status.isPermanentlyDenied || status.isRestricted
           ? ScanPermissionProblem.permanentlyDenied
           : ScanPermissionProblem.denied,
-      missing: List.unmodifiable(missing),
+      missing: const <ScanPermissionKind>[ScanPermissionKind.location],
     );
   }
 
   static bool _isUsable(PermissionStatus status) =>
       status.isGranted || status.isLimited || status.isProvisional;
-
-  static Permission _permissionOf(ScanPermissionKind kind) => switch (kind) {
-        ScanPermissionKind.location => Permission.locationWhenInUse,
-        ScanPermissionKind.nearbyWifiDevices => Permission.nearbyWifiDevices,
-      };
 }
