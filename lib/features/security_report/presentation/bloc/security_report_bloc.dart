@@ -14,12 +14,15 @@ part 'security_report_state.dart';
 /// from the report run in place: `WifiScanBloc` drops its result the moment it
 /// emits `WifiScanInProgress`, and without this the report would blank out and
 /// come back rather than showing the scan running under the figures it is
-/// about to replace.
+/// about to replace. A scan that fails clears it, because the phone may have
+/// left the network the report was about.
 @injectable
 class SecurityReportBloc
     extends Bloc<SecurityReportEvent, SecurityReportState> {
   SecurityReportBloc() : super(const SecurityReportInitial()) {
     on<SecurityReportLoaded>(_onLoaded);
+    on<SecurityReportCleared>(
+        (event, emit) => emit(const SecurityReportInitial()));
   }
 
   void _onLoaded(

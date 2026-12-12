@@ -6,16 +6,18 @@ import '../../../../core/common/widgets/score_circle_widget.dart';
 import '../../../../core/config/injection_modules/service_locator.dart';
 import '../../../../core/constants/app_colors.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../history/presentation/history_time_format.dart';
 import '../../../wifi_scan/domain/entities/scan_permission.dart';
 import '../../../wifi_scan/domain/entities/scan_result.dart';
 import '../../../wifi_scan/domain/entities/security_check.dart';
-import '../../../wifi_scan/domain/entities/wifi_info.dart';
-import '../../../wifi_scan/domain/wifi_capability_parser.dart';
 import '../../../wifi_scan/presentation/bloc/wifi_scan_bloc.dart';
+import '../../../wifi_scan/presentation/verdict_copy.dart';
 import '../../../wifi_scan/presentation/widgets/permission_notice.dart';
+import '../../../wifi_scan/presentation/widgets/verdict_card.dart';
 import '../../domain/check_display_info.dart';
 import '../bloc/security_report_bloc.dart';
 import '../widgets/check_bento_card.dart';
+import '../widgets/network_facts_card.dart';
 
 /// The Reports tab.
 ///
@@ -68,6 +70,10 @@ class _SecurityReportViewState extends State<_SecurityReportView> {
               context
                   .read<SecurityReportBloc>()
                   .add(SecurityReportLoaded(state.result));
+            } else if (state is WifiScanFailure) {
+              context
+                  .read<SecurityReportBloc>()
+                  .add(const SecurityReportCleared());
             }
           },
           child: BlocBuilder<WifiScanBloc, WifiScanState>(
@@ -77,6 +83,11 @@ class _SecurityReportViewState extends State<_SecurityReportView> {
                 SecurityReportInitial() => _PlaceholderView(
                     scanState: scanState,
                   ),
+                // A failed rescan leaves no verdict to show: the phone may
+                // have left the network the last report was about. Checked
+                // here too, for the frame before the report is cleared.
+                SecurityReportReady() when scanState is WifiScanFailure =>
+                  _PlaceholderView(scanState: scanState),
                 SecurityReportReady(:final result) => _ReportView(
                     result: result,
                     scanState: scanState,
@@ -193,6 +204,8 @@ class _StatusView extends StatelessWidget {
               const SizedBox(height: 20),
               PermissionNotice(
                 permission: permission!,
+                // A status view never sits beside a result.
+                scanRan: false,
                 onGrantPermission: () => context
                     .read<WifiScanBloc>()
                     .add(const WifiScanPermissionRequested()),
@@ -213,24 +226,30 @@ class _ReportView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final checks = result.checks.map(CheckDisplayInfo.fromCheck).toList();
+    // Each card is read through the verdict, so its colour and advice agree
+    // with the answer at the top of the page.
+    final checks = [
+      for (final check in result.checks)
+        CheckDisplayInfo.fromCheck(
+          check,
+          verdict: result.verdict,
+          tier: result.wifiInfo.securityTier,
+        ),
+    ];
     final isScanning = scanState is WifiScanInProgress;
 
-    // A problem with the scan that is worth saying out loud without throwing
-    // the last real report away: a failed rescan, a denied permission, or a
-    // scan that succeeded but could not be written to history.
+    // The scan succeeded but could not be written to history. A failed scan
+    // never reaches this view.
     final notice = switch (scanState) {
-      WifiScanFailure(:final message) => message,
       WifiScanSuccess(:final historyWarning) => historyWarning,
-      WifiScanInitial() || WifiScanInProgress() => null,
+      WifiScanInitial() || WifiScanInProgress() || WifiScanFailure() => null,
     };
 
     // The permission shortfall is its own banner with its own prompt, so the
     // Reports tab can grant what the radio read needs without going Home.
     final permission = switch (scanState) {
       WifiScanSuccess(:final permission) => permission,
-      WifiScanFailure(:final permission) => permission,
-      WifiScanInitial() || WifiScanInProgress() => null,
+      WifiScanInitial() || WifiScanInProgress() || WifiScanFailure() => null,
     };
 
     return CustomScrollView(
@@ -247,10 +266,21 @@ class _ReportView extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  AppStrings.measuredAt(_formatTime(result.timestamp)),
+                  AppStrings.measuredAt(HistoryTimeFormat.full(
+                    result.timestamp,
+                    MaterialLocalizations.of(context),
+                    alwaysUse24HourFormat:
+                        MediaQuery.alwaysUse24HourFormatOf(context),
+                  )),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
+
+                // The answer comes first: secure, caution, not secure or
+                // "can't tell". The score below is supporting detail, and it
+                // takes the verdict's colour so the two never disagree.
+                VerdictCard(verdict: result.verdict, maxReasons: 8),
+                const SizedBox(height: 20),
 
                 // Score summary — the circle is only coloured and numbered
                 // when a score exists. Nothing measurable means no number.
@@ -258,7 +288,11 @@ class _ReportView extends StatelessWidget {
                   children: [
                     if (result.scoreValue != null)
                       ScoreCircleWidget(
-                          score: result.scoreValue!, size: 100, strokeWidth: 10)
+                        score: result.scoreValue!,
+                        size: 100,
+                        strokeWidth: 10,
+                        color: VerdictCopy.color(result.verdict.level),
+                      )
                     else
                       const _UnscoredCircle(size: 100),
                     const SizedBox(width: 20),
@@ -267,8 +301,7 @@ class _ReportView extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
-                _ScoreBasis(
-                    score: result.score, gradedCount: result.gradedCount),
+                ScoreBasis(result: result),
 
                 if (notice != null) ...[
                   const SizedBox(height: 16),
@@ -291,7 +324,7 @@ class _ReportView extends StatelessWidget {
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
                 const SizedBox(height: 10),
-                _NetworkFacts(wifiInfo: result.wifiInfo),
+                NetworkFactsCard(wifiInfo: result.wifiInfo),
                 const SizedBox(height: 24),
 
                 Text(
@@ -323,15 +356,11 @@ class _ReportView extends StatelessWidget {
       ],
     );
   }
-
-  static String _formatTime(DateTime t) {
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
-  }
 }
 
 /// The network the report is about, plus two badges that are both computed
-/// from the result: how many checks passed, and the real VPN-tunnel verdict.
+/// from the result: how many measured checks passed, in the verdict's colour,
+/// and the real VPN-tunnel readout.
 class _NetworkHeader extends StatelessWidget {
   const _NetworkHeader({required this.result});
 
@@ -369,14 +398,17 @@ class _NetworkHeader extends StatelessWidget {
           runSpacing: 6,
           children: [
             _Badge(
-              // Graded checks only: an informational readout cannot pass, so
-              // simply not running a VPN no longer turns this badge red and
-              // shrinks the tally.
-              label: AppStrings.checksPassed(
-                  result.passedCount, result.gradedCount),
-              color: result.failedCount > 0
-                  ? AppColors.dangerRed
-                  : AppColors.safeGreen,
+              // Passed out of measured: a check that could not run is neither
+              // a pass nor a failure, and an informational readout cannot
+              // pass at all.
+              label: result.measuredCount == 0
+                  ? AppStrings.checksNoneMeasured
+                  : AppStrings.checksPassed(
+                      result.passedCount, result.measuredCount),
+              // The verdict's colour, not "green unless something failed":
+              // that painted a network whose every probe was blocked green,
+              // and a slow but secure one red.
+              color: VerdictCopy.color(result.verdict.level),
             ),
             _VpnBadge(check: result.checkOf(SecurityCheckKind.vpn)),
           ],
@@ -406,31 +438,57 @@ class _VpnBadge extends StatelessWidget {
   }
 }
 
-/// What the score was computed from: the coverage, the kinds that could not be
-/// measured here, and the one-line description of the method.
-class _ScoreBasis extends StatelessWidget {
-  const _ScoreBasis({required this.score, required this.gradedCount});
+/// What the score was computed from: the coverage, the kinds that were
+/// counted as zero, did not use this Wi-Fi, or could not be measured here,
+/// and the one-line description of the method. No band word: whether the
+/// network is secure is the verdict's to say.
+@visibleForTesting
+class ScoreBasis extends StatelessWidget {
+  const ScoreBasis({super.key, required this.result});
 
-  final SecurityScore score;
+  /// The whole result, not just its score: the score lists a probe that
+  /// went another way among the unmeasured kinds, and only the checks say
+  /// which ones did.
+  final ScanResult result;
 
-  /// How many checks are gradeable at all, so "blocked 3 of 6" counts the
-  /// same denominator the headline badge does.
-  final int gradedCount;
+  /// The lines in display order.
+  static List<String> linesFor(ScanResult result) {
+    final score = result.score;
+    String names(Iterable<SecurityCheckKind> kinds) =>
+        kinds.map(CheckDisplayInfo.nameOf).join(', ');
 
-  @override
-  Widget build(BuildContext context) {
-    final lines = <String>[
+    // Probes that went through a VPN or over another network ran, so they
+    // get a line of their own: "could not be measured" would be untrue, and
+    // "blocked" or "counted as zero" more so. Only kinds the score really
+    // left out are named.
+    final offWifi = [
+      for (final check in result.checks)
+        if (check.unavailable &&
+            check.cause == UnavailableCause.notOverWifi &&
+            score.unmeasured.contains(check.kind))
+          check.kind,
+    ];
+    final unmeasured =
+        score.unmeasured.where((kind) => !offWifi.contains(kind)).toList();
+
+    return [
       if (score.value == null) AppStrings.dashboardScoreUnavailable,
       if (score.isInconclusive)
-        AppStrings.inconclusiveScore(
-            score.blockedByNetwork.length, gradedCount),
-      if (score.isPartial)
-        AppStrings.partialScore(
-          score.unmeasured.map(CheckDisplayInfo.nameOf).join(', '),
-        ),
+        AppStrings.blockedScore(names(score.blockedByNetwork)),
+      if (offWifi.isNotEmpty) AppStrings.notOverWifiScore(names(offWifi)),
+      // As [SecurityScore.isPartial], minus the kinds named above.
+      if (score.value != null && unmeasured.isNotEmpty)
+        AppStrings.partialScore(names(unmeasured)),
+      if (score.ungraded.isNotEmpty)
+        AppStrings.ungradedScore(names(score.ungraded)),
       AppStrings.scoreCoverage(score.measuredWeight, score.totalWeight),
       AppStrings.reportScoreMethod,
     ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lines = linesFor(result);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -447,97 +505,6 @@ class _ScoreBasis extends StatelessWidget {
       ],
     );
   }
-}
-
-/// The measured radio and address facts, each rendered only when it was
-/// actually read. A field the device could not report is left out instead of
-/// being filled with a plausible value.
-class _NetworkFacts extends StatelessWidget {
-  const _NetworkFacts({required this.wifiInfo});
-
-  final WifiInfo wifiInfo;
-
-  @override
-  Widget build(BuildContext context) {
-    final rows = <(String, String)>[
-      if (wifiInfo.cipher != null)
-        (AppStrings.dashboardCipherLabel, wifiInfo.cipher!),
-      if (wifiInfo.signalDbm != null)
-        (
-          AppStrings.dashboardSignalLabel,
-          AppStrings.signalWithQuality(wifiInfo.signalDbm!,
-              WifiCapabilityParser.signalQualityOf(wifiInfo.signalDbm!)),
-        ),
-      if (wifiInfo.channel != null && wifiInfo.band != null)
-        (
-          AppStrings.dashboardChannelLabel,
-          AppStrings.channelOnBand(wifiInfo.channel!, wifiInfo.band!)
-        )
-      else if (wifiInfo.band != null)
-        (AppStrings.dashboardBandLabel, wifiInfo.band!),
-      if (wifiInfo.standard != null)
-        (AppStrings.dashboardStandardLabel, wifiInfo.standard!),
-      if (wifiInfo.pmf != PmfState.unknown)
-        (AppStrings.dashboardPmfLabel, _pmfLabel(wifiInfo.pmf)),
-      if (wifiInfo.ipAddress != null)
-        (AppStrings.dashboardIpLabel, wifiInfo.ipAddress!),
-      if (wifiInfo.gatewayIp != null)
-        (AppStrings.dashboardGatewayLabel, wifiInfo.gatewayIp!),
-      if (wifiInfo.subnetMask != null)
-        (AppStrings.dashboardSubnetLabel, wifiInfo.subnetMask!),
-    ];
-
-    if (rows.isEmpty) {
-      return Text(
-        wifiInfo.securityUnavailableReason ??
-            AppStrings.dashboardNoMeasurements,
-        style: Theme.of(context).textTheme.bodySmall,
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: AppColors.containerBackground,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        children: [
-          for (final (label, value) in rows)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppColors.textSecondary,
-                          ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    value,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  static String _pmfLabel(PmfState pmf) => switch (pmf) {
-        PmfState.requiredByAp => AppStrings.pmfRequired,
-        PmfState.capable => AppStrings.pmfCapable,
-        PmfState.absent => AppStrings.pmfAbsent,
-        PmfState.unknown => AppStrings.pmfUnknown,
-      };
 }
 
 /// The score circle's stand-in when nothing could be measured: a grey track
