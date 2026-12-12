@@ -7,10 +7,12 @@ import '../../constants/app_colors.dart';
 
 /// Animated circular progress widget that displays a security score (0–100).
 ///
-/// The arc color corresponds to the safety level:
-/// - >70 → green (safe)
-/// - >40 → amber (risky)
-/// - ≤40 → red (dangerous)
+/// The score is supporting detail, never the answer, so the widget does not
+/// pick a colour from the number. A screen that has a verdict passes its
+/// colour ([color]), so the ring cannot look green beside "not secure".
+/// Without one the arc is neutral: a green, amber or red band would turn an
+/// average — an example in onboarding, a history mean — into a verdict
+/// nobody measured.
 class ScoreCircleWidget extends StatefulWidget {
   const ScoreCircleWidget({
     super.key,
@@ -18,9 +20,15 @@ class ScoreCircleWidget extends StatefulWidget {
     this.size = 160,
     this.strokeWidth = 12.0,
     this.animate = true,
+    this.color,
   });
 
   final int score;
+
+  /// The arc colour: the verdict's, where the screen has one, so a high
+  /// average over a critical finding is not drawn green. Null draws the arc
+  /// in a neutral tone.
+  final Color? color;
   final double size;
   final double strokeWidth;
   final bool animate;
@@ -74,6 +82,7 @@ class _ScoreCircleWidgetState extends State<ScoreCircleWidget>
             score: widget.score,
             strokeWidth: widget.strokeWidth,
             progress: _animation.value,
+            color: widget.color ?? AppColors.textSecondary,
           ),
         ),
       ),
@@ -86,11 +95,13 @@ class _ScoreCirclePainter extends CustomPainter {
     required this.score,
     required this.strokeWidth,
     required this.progress,
+    required this.color,
   });
 
   final int score;
   final double strokeWidth;
   final double progress;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -98,7 +109,6 @@ class _ScoreCirclePainter extends CustomPainter {
     final radius = (size.width - strokeWidth) / 2;
     const startAngle = -math.pi / 2;
     final sweepAngle = 2 * math.pi * (score / 100) * progress;
-    final color = AppColors.scoreColor(score);
 
     // Background track
     canvas.drawArc(
@@ -184,5 +194,5 @@ class _ScoreCirclePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ScoreCirclePainter old) =>
-      old.score != score || old.progress != progress;
+      old.score != score || old.progress != progress || old.color != color;
 }

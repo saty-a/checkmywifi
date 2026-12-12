@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -17,16 +19,36 @@ class PermissionNotice extends StatelessWidget {
     super.key,
     required this.permission,
     required this.onGrantPermission,
+    this.scanRan = true,
   });
 
   final ScanPermission permission;
   final VoidCallback onGrantPermission;
 
+  /// Whether a scan result is on screen beside the notice. Only then does it
+  /// say the network checks still ran; under a failed or unstarted scan that
+  /// sentence would be false.
+  final bool scanRan;
+
   @override
   Widget build(BuildContext context) {
     final problem = permission.problem;
-    final names = permission.missing.map(permissionKindLabel).join(' and ');
+    // Location is the only permission the gate checks, so a refusal that
+    // arrives without a list still names it rather than printing a sentence
+    // with no subject.
+    final missing = permission.missing.isEmpty
+        ? const <ScanPermissionKind>[ScanPermissionKind.location]
+        : permission.missing;
+    final names = missing.map(permissionKindLabel).join(' and ');
     final serviceOff = problem == ScanPermissionProblem.serviceOff;
+    // What the grant unlocks differs by platform: iPhone never releases the
+    // cipher or nearby access points, so promising them there would be false.
+    final platformImpact = Platform.isIOS
+        ? AppStrings.permissionImpactIos
+        : AppStrings.permissionImpactAndroid;
+    final impact = scanRan
+        ? '$platformImpact ${AppStrings.permissionChecksStillRan}'
+        : platformImpact;
 
     final title = serviceOff
         ? AppStrings.permissionServiceOffTitle
@@ -34,8 +56,9 @@ class PermissionNotice extends StatelessWidget {
     final body = switch (problem) {
       ScanPermissionProblem.serviceOff => AppStrings.permissionServiceOffBody,
       ScanPermissionProblem.permanentlyDenied =>
-        AppStrings.permissionBlockedBody(names),
-      ScanPermissionProblem.denied => AppStrings.permissionDeniedBody(names),
+        AppStrings.permissionBlockedBody(names, missing.length, impact),
+      ScanPermissionProblem.denied =>
+        AppStrings.permissionDeniedBody(names, missing.length, impact),
       null => AppStrings.permissionBody,
     };
 
@@ -107,6 +130,4 @@ class PermissionNotice extends StatelessWidget {
 /// same one differently.
 String permissionKindLabel(ScanPermissionKind kind) => switch (kind) {
       ScanPermissionKind.location => AppStrings.permissionNameLocation,
-      ScanPermissionKind.nearbyWifiDevices =>
-        AppStrings.permissionNameNearbyWifi,
     };
