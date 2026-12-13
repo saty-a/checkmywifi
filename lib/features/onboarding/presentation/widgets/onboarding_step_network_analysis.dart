@@ -39,48 +39,57 @@ class _OnboardingStepNetworkAnalysisState
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: _pulseAnimation,
-              builder: (context, child) => _RadarWidget(pulse: _pulseAnimation.value),
-            ),
+    // Centred while it fits, scrollable when it does not: a small phone or a
+    // large system font leaves less height than the radar and the text need.
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _pulseAnimation,
+                  builder: (context, child) =>
+                      _RadarWidget(pulse: _pulseAnimation.value),
+                ),
+              ),
+              const SizedBox(height: 40),
+              Text(
+                AppStrings.onboarding3Title,
+                style: Theme.of(context).textTheme.headlineMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                AppStrings.onboarding3Body,
+                style: Theme.of(context).textTheme.bodyMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 20),
+              // Names the checks instead of asserting a scan is running —
+              // nothing is scanning during onboarding.
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.safeGreen.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  AppStrings.onboarding3Checks,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: AppColors.safeGreen,
+                        letterSpacing: 0.5,
+                      ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 40),
-          Text(
-            AppStrings.onboarding3Title,
-            style: Theme.of(context).textTheme.headlineMedium,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 16),
-          Text(
-            AppStrings.onboarding3Body,
-            style: Theme.of(context).textTheme.bodyMedium,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 20),
-          // Names the seven checks instead of asserting a scan is running —
-          // nothing is scanning during onboarding.
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.safeGreen.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              AppStrings.onboarding3Checks,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: AppColors.safeGreen,
-                    letterSpacing: 0.5,
-                  ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
