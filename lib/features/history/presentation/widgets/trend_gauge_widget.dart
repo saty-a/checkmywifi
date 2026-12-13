@@ -11,6 +11,11 @@ import '../../../../core/constants/app_strings.dart';
 /// [trendPoints] is null when there are too few scored scans to split into a
 /// recent and an earlier half — in that case the badge says so instead of
 /// claiming a direction the data cannot support.
+///
+/// The ring is drawn in a neutral colour, never a score-band green, amber or
+/// red. An average is not a verdict: it blends secure scans with ones the app
+/// judged not secure, so colouring it would hand the user an answer no scan
+/// ever gave.
 class TrendGaugeWidget extends StatelessWidget {
   const TrendGaugeWidget({
     super.key,
@@ -28,6 +33,20 @@ class TrendGaugeWidget extends StatelessWidget {
 
   /// How many stored scans actually recorded a score.
   final int scoredEntryCount;
+
+  /// The line under the ring. It names the scans the average was taken
+  /// over, never every stored scan: "3 scans recorded" above a list of five
+  /// read as an undercount, because the list also shows the unscored ones.
+  /// A function so a test can read it: the ring paints its number in a
+  /// Google font, which a widget test cannot load.
+  @visibleForTesting
+  static String captionFor({
+    required int? averageScore,
+    required int scoredEntryCount,
+  }) =>
+      averageScore == null
+          ? AppStrings.historyScoreUnavailable
+          : AppStrings.historyAverageOfScored(scoredEntryCount);
 
   @override
   Widget build(BuildContext context) {
@@ -64,7 +83,12 @@ class TrendGaugeWidget extends StatelessWidget {
         if (average == null)
           const _UnscoredCircle(size: 100, strokeWidth: 10)
         else
-          ScoreCircleWidget(score: average, size: 100, strokeWidth: 10),
+          ScoreCircleWidget(
+            score: average,
+            size: 100,
+            strokeWidth: 10,
+            color: AppColors.textSecondary,
+          ),
         const SizedBox(width: 20),
         Expanded(
           child: Column(
@@ -97,10 +121,10 @@ class TrendGaugeWidget extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                average == null
-                    ? AppStrings.historyScoreUnavailable
-                    : '${AppStrings.historyAverageScore} · '
-                        '${AppStrings.historyEntryCount(scoredEntryCount)}',
+                captionFor(
+                  averageScore: average,
+                  scoredEntryCount: scoredEntryCount,
+                ),
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
