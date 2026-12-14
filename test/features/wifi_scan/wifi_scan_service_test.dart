@@ -2515,8 +2515,14 @@ void main() {
           ];
 
       test('halves that announce each other are a warning, not critical', () {
-        for (final joined in <String>[owe, open]) {
-          for (final oweSsid in <String>['', 'Cafe']) {
+        // Joined to the open half, a hidden encrypted half is not among the
+        // radios with this name, so only the named layout is compared there.
+        for (final (joined, oweSsid) in <(String, String)>[
+          (owe, ''),
+          (owe, 'Cafe'),
+          (open, 'Cafe'),
+        ]) {
+          {
             final check = service.detectEvilTwin(
               _scan(pair(oweSsid: oweSsid)),
               _on('Cafe', bssid: joined),
