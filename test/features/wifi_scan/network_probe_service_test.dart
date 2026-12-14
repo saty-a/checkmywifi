@@ -648,6 +648,150 @@ void main() {
     }
   });
 
+  group('classifyDowngrade', () {
+    const host = 'github.com';
+    final cases = <(String, int, String?, DowngradeOutcome)>[
+      ('the site\'s own redirect', 301, 'https://github.com/',
+          DowngradeOutcome.redirected),
+      ('a temporary or permanent redirect alike', 308, 'https://github.com/',
+          DowngradeOutcome.redirected),
+      ('host and scheme in any case', 302, 'HTTPS://GitHub.com/x?y=1',
+          DowngradeOutcome.redirected),
+      ('a page served in the site\'s place', 200, null,
+          DowngradeOutcome.answeredInPlace),
+      ('a block page', 403, null, DowngradeOutcome.answeredInPlace),
+      ('a proxy that wants a sign-in', 407, null,
+          DowngradeOutcome.answeredInPlace),
+      ('a redirect that stays on plain HTTP', 301, 'http://github.com/',
+          DowngradeOutcome.answeredInPlace),
+      ('a redirect to another host', 302, 'https://login.example.net/',
+          DowngradeOutcome.answeredInPlace),
+      ('a lookalike host that only starts the same', 301,
+          'https://github.com.example.net/', DowngradeOutcome.answeredInPlace),
+      ('a relative redirect', 302, '/login', DowngradeOutcome.answeredInPlace),
+      ('a redirect with no Location', 301, null,
+          DowngradeOutcome.answeredInPlace),
+      ('a Location on a 200', 200, 'https://github.com/',
+          DowngradeOutcome.answeredInPlace),
+      ('a server error', 503, null, DowngradeOutcome.unreachable),
+      ('a rate limit', 429, null, DowngradeOutcome.unreachable),
+    ];
+
+    for (final (label, status, location, expected) in cases) {
+      test('$label is ${expected.name}', () {
+        expect(
+            NetworkProbeService.classifyDowngrade(host, status, location),
+            expected);
+      });
+    }
+  });
+
+  group('summariseDowngrade', () {
+    DowngradeHostResult host(String name, DowngradeOutcome outcome) =>
+        DowngradeHostResult(name, outcome, '$name: ${outcome.name}.');
+
+    SecurityCheck summarise(List<DowngradeOutcome> outcomes) =>
+        NetworkProbeService.summariseDowngrade([
+          for (var i = 0; i < outcomes.length; i++) host('site$i', outcomes[i]),
+        ]);
+
+    const redirected = DowngradeOutcome.redirected;
+    const inPlace = DowngradeOutcome.answeredInPlace;
+    const unreachable = DowngradeOutcome.unreachable;
+
+    test('every site sent its own redirect: passed', () {
+      final check = summarise([redirected, redirected]);
+
+      expect(check.kind, SecurityCheckKind.httpsDowngrade);
+      expect(check.status, SecurityCheckStatus.passed);
+      expect(check.detail, contains('site0: redirected.'));
+    });
+
+    test('one site unreachable beside one redirect is still a pass', () {
+      expect(summarise([redirected, unreachable]).status,
+          SecurityCheckStatus.passed);
+    });
+
+    test('every site that answered was answered in its place: a warning', () {
+      for (final outcomes in [
+        [inPlace, inPlace],
+        [inPlace, unreachable],
+      ]) {
+        final check = summarise(outcomes);
+
+        expect(check.status, SecurityCheckStatus.failed, reason: '$outcomes');
+        expect(check.severity, FindingSeverity.warning, reason: '$outcomes');
+        expect(check.detail, contains('site0: answeredInPlace.'));
+      }
+    });
+
+    test('one of each is not a finding and not a clean result', () {
+      final check = summarise([inPlace, redirected]);
+
+      expect(check.status, SecurityCheckStatus.unavailable);
+      expect(check.cause, UnavailableCause.network);
+      expect(check.detail, contains('filter'));
+    });
+
+    test('no answer at all is unavailable, never a pass', () {
+      for (final outcomes in [
+        [unreachable, unreachable],
+        <DowngradeOutcome>[],
+      ]) {
+        final check = summarise(outcomes);
+
+        expect(check.status, SecurityCheckStatus.unavailable,
+            reason: '$outcomes');
+        expect(check.cause, UnavailableCause.network, reason: '$outcomes');
+      }
+    });
+  });
+
+  group('askOverHttp', () {
+    Future<DowngradeHostResult> ask(MockClientHandler handler) =>
+        NetworkProbeService.askOverHttp(MockClient(handler), 'github.com');
+
+    test('asks plain HTTP for the site root and does not follow redirects',
+        () async {
+      late http.BaseRequest seen;
+      final result = await ask((request) async {
+        seen = request;
+        return http.Response('', 301,
+            headers: {'location': 'https://github.com/'});
+      });
+
+      expect(seen.url, Uri.parse('http://github.com/'));
+      expect(seen.method, 'GET');
+      expect(seen.followRedirects, isFalse);
+      expect(result.outcome, DowngradeOutcome.redirected);
+      expect(result.detail, contains('github.com'));
+    });
+
+    test('a page in the site\'s place is reported with its status', () async {
+      final result =
+          await ask((_) async => http.Response('<html>hello</html>', 200));
+
+      expect(result.outcome, DowngradeOutcome.answeredInPlace);
+      expect(result.detail, contains('HTTP 200'));
+    });
+
+    test('a redirect elsewhere names where it pointed', () async {
+      final result = await ask((_) async => http.Response('', 302,
+          headers: {'location': 'http://portal.example.net/login'}));
+
+      expect(result.outcome, DowngradeOutcome.answeredInPlace);
+      expect(result.detail, contains('http://portal.example.net/login'));
+    });
+
+    test('a connection that fails is unreachable, not a finding', () async {
+      final result = await ask(
+          (_) async => throw const SocketException('Connection refused'));
+
+      expect(result.outcome, DowngradeOutcome.unreachable);
+      expect(result.detail, contains('Connection refused'));
+    });
+  });
+
   group('classifyTlsFailure', () {
     final now = DateTime.utc(2026, 12, 11, 12);
     PresentedCertificate cert({DateTime? from, DateTime? until}) =>

@@ -1260,6 +1260,43 @@ void main() {
     });
   });
 
+  group('setAsideBehindPortal', () {
+    const found = SecurityCheckModel.failed(
+      kind: SecurityCheckKind.httpsDowngrade,
+      name: 'HTTPS Downgrade',
+      severity: FindingSeverity.warning,
+      detail: 'http://github.com/ was answered with HTTP 200.',
+    );
+    const clean = SecurityCheckModel(
+      kind: SecurityCheckKind.httpsDowngrade,
+      name: 'HTTPS Downgrade',
+      status: SecurityCheckStatus.passed,
+      detail: 'Redirects arrived.',
+    );
+
+    test('with a sign-in page found, a finding reads not measured', () {
+      final check = WifiScanService.setAsideBehindPortal(found, _portalFailed);
+
+      expect(check.status, SecurityCheckStatus.unavailable);
+      expect(check.cause, UnavailableCause.network);
+      expect(check.kind, SecurityCheckKind.httpsDowngrade);
+      expect(check.name, found.name);
+      expect(check.detail, contains('sign-in page'));
+    });
+
+    test('with no sign-in page, a finding stands', () {
+      for (final portal in [_portalPassed, _portalBlocked]) {
+        expect(WifiScanService.setAsideBehindPortal(found, portal),
+            same(found));
+      }
+    });
+
+    test('anything but a finding is passed through', () {
+      expect(WifiScanService.setAsideBehindPortal(clean, _portalFailed),
+          same(clean));
+    });
+  });
+
   group('reads that do not answer', () {
     test('a stalled interface list is a VPN readout with no verdict', () {
       final check = WifiScanService.vpnOverBudget();

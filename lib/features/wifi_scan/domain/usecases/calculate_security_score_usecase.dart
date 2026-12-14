@@ -80,6 +80,7 @@ class ScoreParams {
 /// | latency        | 5      | all or nothing (any failure costs all 5)       |
 /// | vpn            | 0      | informational — see below                      |
 /// | proxy          | 0      | informational — it feeds the verdict instead   |
+/// | httpsDowngrade | 0      | a finding feeds the verdict instead            |
 ///
 /// The VPN check is deliberately weightless. Not running a VPN is not a
 /// vulnerability, so penalising its absence would be another invented verdict;
@@ -125,6 +126,7 @@ class CalculateSecurityScoreUseCase
         SecurityCheckKind.latency => 5,
         SecurityCheckKind.vpn => 0,
         SecurityCheckKind.proxy => 0,
+        SecurityCheckKind.httpsDowngrade => 0,
       };
 
   /// Share of the encryption weight a tier earns. Null means "not

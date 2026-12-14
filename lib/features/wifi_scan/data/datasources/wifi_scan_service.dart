@@ -134,6 +134,10 @@ class WifiScanService {
         onTimeout: () => _overBudget(SecurityCheckKind.tls, 'TLS Certificate'));
     final latencyFuture = _probes.checkLatency().timeout(_kProbeBudget,
         onTimeout: () => _overBudget(SecurityCheckKind.latency, 'Latency'));
+    final downgradeFuture = _probes.checkHttpsDowngrade().timeout(
+        _kProbeBudget,
+        onTimeout: () =>
+            _overBudget(SecurityCheckKind.httpsDowngrade, 'HTTPS Downgrade'));
     final tunnelFuture = _probes
         .checkVpnTunnel()
         .timeout(_kReadBudget, onTimeout: vpnOverBudget);
@@ -145,6 +149,7 @@ class WifiScanService {
     final dns = await dnsFuture;
     final tls = await tlsFuture;
     final latency = await latencyFuture;
+    final downgrade = await downgradeFuture;
     final tunnel = await tunnelFuture;
 
     final path = probePathOf(binding: binding, connection: connection);
@@ -156,6 +161,8 @@ class WifiScanService {
           ProbePath.wifi || null => probe,
         };
 
+    final portalCheck = refinePortalWithOs(routed(portal.check), connection);
+
     return NetworkMeasurement(
       wifiInfo: wifiInfo,
       checks: <SecurityCheckModel>[
@@ -165,7 +172,7 @@ class WifiScanService {
           reportedBy: _platformName(connection),
         ),
         detectEvilTwin(radio.scan, wifiInfo, sdkInt: connection.sdkInt),
-        refinePortalWithOs(routed(portal.check), connection),
+        portalCheck,
         annotateDnsWithPrivateDns(routed(dns), connection),
         adjustTlsForClockSkew(
           routed(tls),
@@ -173,9 +180,30 @@ class WifiScanService {
           deviceNow: DateTime.now().toUtc(),
         ),
         routed(latency),
+        setAsideBehindPortal(routed(downgrade), portalCheck),
         mergeVpnEvidence(tunnel, connection),
         checkProxy(connection),
       ],
+    );
+  }
+
+  /// A sign-in page answers plain HTTP in place of every site, by design,
+  /// which is exactly what the downgrade probe reports. With a portal found,
+  /// a downgrade finding is therefore the portal seen a second time: it is
+  /// reported as not measured, and the portal check carries the finding.
+  /// Anything but a failure is passed through unchanged.
+  static SecurityCheckModel setAsideBehindPortal(
+    SecurityCheckModel downgrade,
+    SecurityCheck portal,
+  ) {
+    if (!downgrade.failed || !portal.failed) return downgrade;
+    return SecurityCheckModel.unavailable(
+      kind: downgrade.kind,
+      name: downgrade.name,
+      cause: UnavailableCause.network,
+      detail: 'A sign-in page answers plain web requests on this network, '
+          'which is what this check looks for, so the two cannot be told '
+          'apart. Sign in, then scan again.',
     );
   }
 

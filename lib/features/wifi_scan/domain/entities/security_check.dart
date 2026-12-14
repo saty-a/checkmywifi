@@ -19,6 +19,13 @@ enum SecurityCheckKind {
   /// a proxy is not a vulnerability by itself, but whoever runs it sees the
   /// traffic that is not end-to-end encrypted, so the verdict cautions on it.
   proxy,
+
+  /// Whether something on this network answers plain `http://` requests in
+  /// place of sites that only ever redirect to HTTPS: what an SSL stripping
+  /// attack does, and a content filter's block page too. Certificates are
+  /// never involved, so the TLS check cannot see it. It carries no weight in
+  /// the score; a finding moves the verdict to caution.
+  httpsDowngrade,
 }
 
 /// The four outcomes a check can really have.

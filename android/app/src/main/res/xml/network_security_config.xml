@@ -6,8 +6,15 @@
     <!-- The captive-portal probe in NetworkProbeService must be plain http://:
          a portal cannot intercept https:// without raising a certificate
          error, so an https probe would hide exactly what it exists to detect.
-         Only that one probe host is exempt. -->
+         Only the probe hosts are exempt.
+
+         The HTTPS-downgrade probe asks github.com and pypi.org over plain
+         http:// for the same reason: it checks that their redirect to https://
+         arrives, and an https request could not show that. It sends nothing
+         but the request line and reads only the status and headers. -->
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">connectivitycheck.gstatic.com</domain>
+        <domain includeSubdomains="false">github.com</domain>
+        <domain includeSubdomains="false">pypi.org</domain>
     </domain-config>
 </network-security-config>

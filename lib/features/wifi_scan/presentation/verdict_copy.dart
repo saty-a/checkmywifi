@@ -178,6 +178,10 @@ abstract final class VerdictCopy {
             AppStrings.reasonProxyInUse,
             AppStrings.reasonProxyInUseFix,
           ),
+        VerdictReasonCode.httpsDowngrade => (
+            AppStrings.reasonHttpsDowngrade,
+            AppStrings.reasonHttpsDowngradeFix,
+          ),
         VerdictReasonCode.captivePortal => (
             AppStrings.reasonCaptivePortal,
             AppStrings.reasonCaptivePortalFix,

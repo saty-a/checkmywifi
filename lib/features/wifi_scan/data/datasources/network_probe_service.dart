@@ -31,6 +31,14 @@ const _kTrustedDatePath = '/generate_204';
 const _kTlsHosts = <String>['example.com', 'www.google.com'];
 const _kTlsPort = 443;
 
+/// Sites asked over plain HTTP by the downgrade check. Each answers
+/// `http://<host>/` with nothing but a redirect to `https://<host>/`, which
+/// is what the HSTS preload list requires of a listed site that listens on
+/// port 80. Both answers were confirmed on 14 Dec 2026 (301, same host).
+///
+/// Two, so one site's outage or one blocked site is not read as a finding.
+const _kDowngradeHosts = <String>['github.com', 'pypi.org'];
+
 /// One host's whole budget: name lookup, TCP connect and TLS handshake
 /// together. `SecureSocket.connect`'s timeout ends with the TCP connect, so a
 /// server that accepts the connection and never answers the handshake would
@@ -251,6 +259,32 @@ class PresentedCertificate {
 
   /// End of the validity period, null when it could not be read.
   final DateTime? notAfter;
+}
+
+/// What came back when a site that only redirects to HTTPS was asked over
+/// plain HTTP.
+enum DowngradeOutcome {
+  /// The site's own redirect to HTTPS on the same host arrived.
+  redirected,
+
+  /// Something else answered: a page, an error page, or a redirect anywhere
+  /// but to HTTPS on the same host.
+  answeredInPlace,
+
+  /// No usable answer: no connection, a timeout, or a server-side error that
+  /// the site itself could have sent.
+  unreachable,
+}
+
+/// One host's answer to the downgrade check.
+class DowngradeHostResult {
+  const DowngradeHostResult(this.host, this.outcome, this.detail);
+
+  final String host;
+  final DowngradeOutcome outcome;
+
+  /// What was observed, as one sentence that names the host.
+  final String detail;
 }
 
 /// One host's certificate inspection.
@@ -926,6 +960,169 @@ class NetworkProbeService {
       return '${os.message.trim()}, error ${os.errorCode}';
     }
     return '$e';
+  }
+
+  // ---------------------------------------------------------------------
+  // HTTPS downgrade
+  // ---------------------------------------------------------------------
+
+  /// Asks [_kDowngradeHosts] over plain HTTP, in parallel, and grades the
+  /// answers with [summariseDowngrade].
+  ///
+  /// An SSL stripping attack answers such a request itself and keeps the
+  /// victim on unencrypted HTTP. No certificate is ever presented, so the
+  /// TLS check passes on a network that does this.
+  Future<SecurityCheckModel> checkHttpsDowngrade() async {
+    final results = await Future.wait(_kDowngradeHosts.map(_askOverHttp));
+    return summariseDowngrade(results);
+  }
+
+  Future<DowngradeHostResult> _askOverHttp(String host) async {
+    final client = http.Client();
+    try {
+      return await askOverHttp(client, host);
+    } finally {
+      client.close();
+    }
+  }
+
+  /// One plain-HTTP request to [host], redirects not followed. Only the
+  /// status line and the headers are read: a page sent in the site's place
+  /// can be large, and its content decides nothing.
+  static Future<DowngradeHostResult> askOverHttp(
+    http.Client client,
+    String host,
+  ) async {
+    const deadline = Duration(milliseconds: _kProbeTimeoutMs);
+    try {
+      final request = http.Request('GET', Uri.parse('http://$host/'))
+        ..followRedirects = false;
+      final response = await client.send(request).timeout(deadline);
+      // The body is not wanted; cancelling releases the connection.
+      await response.stream.listen((_) {}).cancel();
+      final location = response.headers['location'];
+      final outcome = classifyDowngrade(host, response.statusCode, location);
+      return DowngradeHostResult(
+        host,
+        outcome,
+        switch (outcome) {
+          DowngradeOutcome.redirected =>
+            '$host sent its redirect to HTTPS (HTTP ${response.statusCode}).',
+          DowngradeOutcome.answeredInPlace => location == null
+              ? 'http://$host/ was answered with HTTP ${response.statusCode} '
+                  'instead of the site\'s redirect to HTTPS.'
+              : 'http://$host/ was redirected to $location instead of to '
+                  'https://$host/.',
+          DowngradeOutcome.unreachable =>
+            '$host answered HTTP ${response.statusCode}, which the site '
+                'itself can send.',
+        },
+      );
+    } on TimeoutException {
+      return DowngradeHostResult(
+        host,
+        DowngradeOutcome.unreachable,
+        '$host did not answer over plain HTTP within '
+            '${_kProbeTimeoutMs ~/ 1000}s.',
+      );
+    } catch (e) {
+      return DowngradeHostResult(
+        host,
+        DowngradeOutcome.unreachable,
+        '$host could not be asked over plain HTTP: '
+            '${e is SocketException ? e.message : e}.',
+      );
+    }
+  }
+
+  /// Reads one answer to `http://<host>/`.
+  ///
+  /// Only a redirect to HTTPS on the same host is the site's own answer. A
+  /// redirect to plain HTTP, to another host, or with no usable `Location`
+  /// is not, and neither is any page. Server errors and rate limits (5xx,
+  /// 429) decide nothing: the site's own front end can send them.
+  static DowngradeOutcome classifyDowngrade(
+    String host,
+    int statusCode,
+    String? location,
+  ) {
+    if (statusCode >= 500 || statusCode == 429) {
+      return DowngradeOutcome.unreachable;
+    }
+    const redirects = <int>{301, 302, 303, 307, 308};
+    if (!redirects.contains(statusCode) || location == null) {
+      return DowngradeOutcome.answeredInPlace;
+    }
+    final target = Uri.tryParse(location.trim());
+    final sameSiteOverHttps = target != null &&
+        target.scheme.toLowerCase() == 'https' &&
+        target.host.toLowerCase() == host.toLowerCase();
+    return sameSiteOverHttps
+        ? DowngradeOutcome.redirected
+        : DowngradeOutcome.answeredInPlace;
+  }
+
+  /// Decides the downgrade check from every host's answer.
+  ///
+  /// - Every host that answered sent its own redirect: passed.
+  /// - Every host that answered was answered in its place: failed, as a
+  ///   warning. An attacker stripping HTTPS does this to every site; so does
+  ///   a sign-in page, which the scan service sets aside, and a filter that
+  ///   blocks every probe site.
+  /// - Some of each: unavailable. One blocked site beside one untouched site
+  ///   is what a content filter looks like, and is not evidence of stripping.
+  /// - No host answered: unavailable.
+  static SecurityCheckModel summariseDowngrade(
+      List<DowngradeHostResult> results) {
+    const name = 'HTTPS Downgrade';
+    const kind = SecurityCheckKind.httpsDowngrade;
+    final details = results.map((r) => r.detail).join(' ');
+    final redirected = results
+        .where((r) => r.outcome == DowngradeOutcome.redirected)
+        .length;
+    final inPlace = results
+        .where((r) => r.outcome == DowngradeOutcome.answeredInPlace)
+        .length;
+
+    if (redirected == 0 && inPlace == 0) {
+      return SecurityCheckModel.unavailable(
+        kind: kind,
+        name: name,
+        cause: UnavailableCause.network,
+        detail: 'No probe site answered over plain HTTP, so whether this '
+            'network answers in their place could not be told. $details',
+      );
+    }
+    if (inPlace == 0) {
+      return SecurityCheckModel(
+        kind: kind,
+        name: name,
+        status: SecurityCheckStatus.passed,
+        detail: 'Plain-HTTP requests were answered by the sites\' own '
+            'redirects to HTTPS, so nothing on this network answered in '
+            'their place. $details',
+      );
+    }
+    if (redirected == 0) {
+      return SecurityCheckModel.failed(
+        kind: kind,
+        name: name,
+        severity: FindingSeverity.warning,
+        detail: 'Something on this network answered plain-HTTP requests in '
+            'place of sites that only ever redirect to HTTPS. That is what '
+            'an HTTPS downgrade (SSL stripping) attack does, and what a '
+            'content filter\'s block page does. $details',
+      );
+    }
+    return SecurityCheckModel.unavailable(
+      kind: kind,
+      name: name,
+      cause: UnavailableCause.network,
+      detail: 'One probe site was answered in its place while another sent '
+          'its own redirect. A filter that blocks single sites does this; it '
+          'is not evidence of a downgrade attack, and not a clean result '
+          'either. $details',
+    );
   }
 
   // ---------------------------------------------------------------------

@@ -114,11 +114,24 @@ void main() {
       expect(total, 100);
     });
 
-    test('only the informational kinds are weightless', () {
+    test('only the kinds that feed the verdict alone are weightless', () {
       final weightless = SecurityCheckKind.values
           .where((k) => CalculateSecurityScoreUseCase.weightOf(k) == 0)
           .toSet();
-      expect(weightless, {SecurityCheckKind.vpn, SecurityCheckKind.proxy});
+      expect(weightless, {
+        SecurityCheckKind.vpn,
+        SecurityCheckKind.proxy,
+        SecurityCheckKind.httpsDowngrade,
+      });
+    });
+
+    test('a downgrade finding does not move the number', () async {
+      final clean = await scoreOf(_all(SecurityCheckStatus.passed));
+      final found = await scoreOf(_with(_all(SecurityCheckStatus.passed),
+          SecurityCheckKind.httpsDowngrade, SecurityCheckStatus.failed));
+
+      expect(found.value, clean.value);
+      expect(found.unmeasured, clean.unmeasured);
     });
 
     // Every tier, so a new one cannot slip in without a decision.

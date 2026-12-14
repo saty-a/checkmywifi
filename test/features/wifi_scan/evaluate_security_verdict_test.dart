@@ -209,6 +209,71 @@ void main() {
       });
     }
 
+    group('HTTPS downgrade', () {
+      List<SecurityCheck> withDowngrade(SecurityCheck check) =>
+          [..._clean(), check];
+
+      test('a finding is a caution, with its own reason', () {
+        final verdict = _evaluate(withDowngrade(
+            _failed(SecurityCheckKind.httpsDowngrade,
+                severity: FindingSeverity.warning)));
+
+        expect(verdict.level, VerdictLevel.caution);
+        expect(_codes(verdict), [VerdictReasonCode.httpsDowngrade]);
+        expect(verdict.severityFor(SecurityCheckKind.httpsDowngrade),
+            FindingSeverity.warning);
+      });
+
+      test('a finding with no severity is still only a warning', () {
+        final verdict = _evaluate(
+            withDowngrade(_failed(SecurityCheckKind.httpsDowngrade)));
+
+        expect(verdict.level, VerdictLevel.caution);
+      });
+
+      test('a pass, or a check that could not run, changes nothing', () {
+        final clean = _evaluate(_clean());
+        for (final check in [
+          _passed(SecurityCheckKind.httpsDowngrade),
+          _unavailable(
+              SecurityCheckKind.httpsDowngrade, UnavailableCause.network),
+          _unavailable(
+              SecurityCheckKind.httpsDowngrade, UnavailableCause.notOverWifi),
+        ]) {
+          final verdict = _evaluate(withDowngrade(check));
+          expect(verdict.level, clean.level, reason: '${check.status}');
+          expect(_codes(verdict), _codes(clean), reason: '${check.status}');
+        }
+      });
+
+      test('behind a sign-in page it is not held against the network', () {
+        final verdict = _evaluate(_with(withDowngrade(
+          _failed(SecurityCheckKind.httpsDowngrade,
+              severity: FindingSeverity.warning),
+        ), [
+          _failed(SecurityCheckKind.captivePortal,
+              severity: FindingSeverity.warning),
+        ]));
+
+        expect(_codes(verdict),
+            isNot(contains(VerdictReasonCode.httpsDowngrade)));
+      });
+
+      test('off the Wi-Fi it is not held against the network', () {
+        for (final path in [ProbePath.vpn, ProbePath.otherNetwork]) {
+          final verdict = _evaluate(
+            withDowngrade(_failed(SecurityCheckKind.httpsDowngrade,
+                severity: FindingSeverity.warning)),
+            info: _info(probePath: path),
+          );
+
+          expect(_codes(verdict),
+              isNot(contains(VerdictReasonCode.httpsDowngrade)),
+              reason: path.name);
+        }
+      });
+    });
+
     test('an intercepted certificate', () {
       final verdict = _evaluate(_with(_clean(), [
         _failed(SecurityCheckKind.tls, severity: FindingSeverity.critical)

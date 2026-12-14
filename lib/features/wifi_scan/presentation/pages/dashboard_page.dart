@@ -214,6 +214,7 @@ String _kindLabel(SecurityCheckKind kind) => switch (kind) {
       SecurityCheckKind.latency => AppStrings.reportCheckLatency,
       SecurityCheckKind.vpn => AppStrings.reportCheckVpn,
       SecurityCheckKind.proxy => AppStrings.reportCheckProxy,
+      SecurityCheckKind.httpsDowngrade => AppStrings.reportCheckHttpsDowngrade,
     };
 
 /// Shown before any measurement exists. No score is asserted while the scan is

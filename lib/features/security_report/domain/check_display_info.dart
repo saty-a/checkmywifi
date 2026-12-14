@@ -242,7 +242,8 @@ class CheckDisplayInfo {
         SecurityCheckKind.captivePortal ||
         SecurityCheckKind.latency ||
         SecurityCheckKind.vpn ||
-        SecurityCheckKind.proxy =>
+        SecurityCheckKind.proxy ||
+        SecurityCheckKind.httpsDowngrade =>
           AppStrings.checkDeviceHint,
       };
 
@@ -311,6 +312,8 @@ class CheckDisplayInfo {
         SecurityCheckKind.latency => AppStrings.reportCheckLatency,
         SecurityCheckKind.vpn => AppStrings.reportCheckVpn,
         SecurityCheckKind.proxy => AppStrings.reportCheckProxy,
+        SecurityCheckKind.httpsDowngrade =>
+          AppStrings.reportCheckHttpsDowngrade,
       };
 
   static IconData _iconFor(SecurityCheckKind kind) => switch (kind) {
@@ -322,6 +325,7 @@ class CheckDisplayInfo {
         SecurityCheckKind.latency => Icons.speed_rounded,
         SecurityCheckKind.vpn => Icons.vpn_lock_rounded,
         SecurityCheckKind.proxy => Icons.swap_horiz_rounded,
+        SecurityCheckKind.httpsDowngrade => Icons.no_encryption_rounded,
       };
 
   /// The advice for a finding of [kind]. Evil twin gets one version per
@@ -341,5 +345,6 @@ class CheckDisplayInfo {
         SecurityCheckKind.latency => AppStrings.reportFixLatency,
         SecurityCheckKind.vpn => AppStrings.reportFixVpn,
         SecurityCheckKind.proxy => AppStrings.reportFixProxy,
+        SecurityCheckKind.httpsDowngrade => AppStrings.reportFixHttpsDowngrade,
       };
 }
