@@ -5,6 +5,7 @@ import 'package:checkmywifi/core/constants/app_strings.dart';
 import 'package:checkmywifi/core/error/failures.dart';
 import 'package:checkmywifi/core/usecases/usecase.dart';
 import 'package:checkmywifi/features/history/domain/entities/scan_history_entry.dart';
+import 'package:checkmywifi/features/history/domain/usecases/get_scan_history_usecase.dart';
 import 'package:checkmywifi/features/history/domain/usecases/save_scan_result_usecase.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/entities/scan_permission.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/entities/scan_result.dart';
@@ -25,11 +26,15 @@ class MockPerformWifiScanUseCase extends Mock
 class MockSaveScanResultUseCase extends Mock
     implements SaveScanResultUseCase {}
 
+class MockGetScanHistoryUseCase extends Mock
+    implements GetScanHistoryUseCase {}
+
 class MockScanPermissionGate extends Mock implements ScanPermissionGate {}
 
 void main() {
   late MockPerformWifiScanUseCase mockPerformScan;
   late MockSaveScanResultUseCase mockSaveResult;
+  late MockGetScanHistoryUseCase mockGetHistory;
   late MockScanPermissionGate mockPermissions;
 
   const denied = ScanPermission(
@@ -96,7 +101,23 @@ void main() {
   final fakeScanResult = scanResultAt(t0);
 
   WifiScanBloc buildBloc() =>
-      WifiScanBloc(mockPerformScan, mockSaveResult, mockPermissions);
+      WifiScanBloc(
+          mockPerformScan, mockSaveResult, mockGetHistory, mockPermissions);
+
+  /// What History already holds when the app starts.
+  void stubStoredHistory(List<ScanHistoryEntry> entries) =>
+      when(() => mockGetHistory(any())).thenAnswer((_) async => Right(entries));
+
+  /// The entry an earlier run of the app would have written for [result].
+  ScanHistoryEntry entryFor(ScanResult result) => ScanHistoryEntry(
+        id: result.timestamp.microsecondsSinceEpoch.toString(),
+        timestamp: result.timestamp,
+        ssid: result.wifiInfo.ssid,
+        bssid: result.wifiInfo.bssid,
+        score: result.scoreValue,
+        verdict: result.verdict.level,
+        ipAddress: result.wifiInfo.ipAddress,
+      );
 
   /// Each scan returns the next result in [results].
   void stubScans(List<ScanResult> results) {
@@ -131,7 +152,9 @@ void main() {
   setUp(() {
     mockPerformScan = MockPerformWifiScanUseCase();
     mockSaveResult = MockSaveScanResultUseCase();
+    mockGetHistory = MockGetScanHistoryUseCase();
     mockPermissions = MockScanPermissionGate();
+    stubStoredHistory(const []);
     when(() => mockPermissions.read())
         .thenAnswer((_) async => const ScanPermission.granted());
     when(() => mockPermissions.request())
@@ -233,6 +256,169 @@ void main() {
         WifiScanBloc.historyDedupeKey(scanResultAt(t0, score: null)),
         isNot(WifiScanBloc.historyDedupeKey(scanResultAt(t0, score: 0))),
       );
+    });
+  });
+
+  group('history dedupe across app starts', () {
+    final earlier = scanResultAt(t0.subtract(const Duration(days: 1)));
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'the first scan after a start is not written when it repeats the '
+      'newest stored entry, however old that entry is',
+      build: () {
+        stubStoredHistory([entryFor(earlier)]);
+        stubScans([fakeScanResult]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: (bloc) => bloc.add(const WifiScanStarted()),
+      expect: () => [
+        const WifiScanInProgress(),
+        WifiScanSuccess(fakeScanResult),
+      ],
+      verify: (_) => verifyNever(() => mockSaveResult(any())),
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'compares with the newest entry by time, whatever order storage '
+      'returns',
+      build: () {
+        final older = scanResultAt(t0.subtract(const Duration(days: 2)),
+            verdict: VerdictLevel.caution, score: 70);
+        stubStoredHistory([entryFor(older), entryFor(earlier)]);
+        stubScans([fakeScanResult]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: (bloc) => bloc.add(const WifiScanStarted()),
+      verify: (_) => verifyNever(() => mockSaveResult(any())),
+    );
+
+    final changed = <(String, ScanResult)>[
+      ('verdict', scanResultAt(t0, verdict: VerdictLevel.caution)),
+      ('score', scanResultAt(t0, score: 85)),
+      ('network', scanResultAt(t0, ssid: 'OtherNet', bssid: '11:22:33:44:55:66')),
+    ];
+    for (final (what, result) in changed) {
+      blocTest<WifiScanBloc, WifiScanState>(
+        'the first scan after a start is written when the $what differs '
+        'from the newest stored entry',
+        build: () {
+          stubStoredHistory([entryFor(earlier)]);
+          stubScans([result]);
+          stubSaveSucceeds();
+          return buildBloc();
+        },
+        act: (bloc) => bloc.add(const WifiScanStarted()),
+        verify: (_) => verify(() => mockSaveResult(any())).called(1),
+      );
+    }
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'a first scan the user asked for through the permission prompt is '
+      'written when the stored entry is outside the window',
+      build: () {
+        stubStoredHistory([entryFor(earlier)]);
+        stubScans([fakeScanResult]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: (bloc) => bloc.add(const WifiScanPermissionRequested()),
+      verify: (_) => verify(() => mockSaveResult(any())).called(1),
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'a manual scan after the first is written again once the window has '
+      'passed since the stored entry',
+      build: () {
+        stubStoredHistory([entryFor(earlier)]);
+        stubScans([fakeScanResult, fakeScanResult]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: scanTwice,
+      verify: (_) => verify(() => mockSaveResult(any())).called(1),
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'a rescan on return to the front is not written when the first scan '
+      'failed and the result repeats the newest stored entry',
+      build: () {
+        stubStoredHistory([entryFor(earlier)]);
+        var call = 0;
+        when(() => mockPerformScan(any())).thenAnswer((_) async => call++ == 0
+            ? const Left(ScanFailure('Not connected to Wi-Fi'))
+            : Right(fakeScanResult));
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: (bloc) async {
+        bloc.add(const WifiScanStarted());
+        await Future<void>.delayed(Duration.zero);
+        bloc.add(const WifiScanAppResumed());
+      },
+      verify: (_) => verifyNever(() => mockSaveResult(any())),
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'an entry from before the verdict existed matches no scan',
+      build: () {
+        stubStoredHistory([
+          ScanHistoryEntry(
+            id: '1',
+            timestamp: earlier.timestamp,
+            ssid: 'TestNet',
+            bssid: 'aa:bb:cc:dd:ee:ff',
+            ipAddress: '192.168.1.20',
+            score: 100,
+          ),
+        ]);
+        stubScans([fakeScanResult]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: (bloc) => bloc.add(const WifiScanStarted()),
+      verify: (_) => verify(() => mockSaveResult(any())).called(1),
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'a history read that fails does not fail the scan, and the scan is '
+      'written',
+      build: () {
+        when(() => mockGetHistory(any())).thenAnswer(
+            (_) async => const Left(CacheFailure('History is unreadable')));
+        stubScans([fakeScanResult]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: (bloc) => bloc.add(const WifiScanStarted()),
+      expect: () => [
+        const WifiScanInProgress(),
+        WifiScanSuccess(fakeScanResult, historySaved: true),
+      ],
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'history is read once, not before every write',
+      build: () {
+        stubScans([fakeScanResult, scanResultAt(t0, score: 85)]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: scanTwice,
+      verify: (_) => verify(() => mockGetHistory(any())).called(1),
+    );
+
+    test('the entry stores the unavailable checks by cause', () async {
+      stubScans([fakeScanResult]);
+      stubSaveSucceeds();
+      final bloc = buildBloc()..add(const WifiScanStarted());
+      await bloc.stream.firstWhere((s) => s is WifiScanSuccess);
+      await bloc.close();
+
+      final entry = savedEntries().single;
+      expect(entry.unavailableByCause, const UnavailableCounts());
+      expect(entry.unavailableByCause!.total, entry.checksUnavailable);
     });
   });
 
@@ -490,6 +676,49 @@ void main() {
         when(() => mockPermissions.request()).thenThrow(requestAlreadyRunning);
         when(() => mockPermissions.read())
             .thenThrow(PlatformException(code: 'unavailable'));
+        return buildBloc();
+      },
+      act: (bloc) => bloc.add(const WifiScanPermissionRequested()),
+      expect: () => [
+        const WifiScanInProgress(),
+        const WifiScanFailure(AppStrings.scanPermissionUnreadable),
+      ],
+      verify: (_) => verifyNever(() => mockPerformScan(any())),
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'a permission read that timed out ends the scan with the unreadable '
+      'message, and the next scan runs',
+      build: () {
+        var call = 0;
+        when(() => mockPermissions.read()).thenAnswer((_) async {
+          if (call++ == 0) {
+            throw TimeoutException('The permission state did not answer');
+          }
+          return const ScanPermission.granted();
+        });
+        stubScans([fakeScanResult]);
+        stubSaveSucceeds();
+        return buildBloc();
+      },
+      act: scanTwice,
+      expect: () => [
+        const WifiScanInProgress(),
+        const WifiScanFailure(AppStrings.scanPermissionUnreadable),
+        const WifiScanInProgress(),
+        WifiScanSuccess(fakeScanResult, historySaved: true),
+      ],
+      verify: (_) => verify(() => mockPerformScan(any())).called(1),
+    );
+
+    blocTest<WifiScanBloc, WifiScanState>(
+      'a prompt that timed out on its first status read still falls back to '
+      'a read, and fails only when that stalls as well',
+      build: () {
+        when(() => mockPermissions.request())
+            .thenThrow(TimeoutException('The service status did not answer'));
+        when(() => mockPermissions.read())
+            .thenThrow(TimeoutException('The permission state did not answer'));
         return buildBloc();
       },
       act: (bloc) => bloc.add(const WifiScanPermissionRequested()),

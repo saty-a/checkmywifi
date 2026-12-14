@@ -374,26 +374,10 @@ class _SuccessView extends StatelessWidget {
                       onGrantPermission: onGrantPermission,
                     ),
                   ],
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 28),
 
-                  // Score hero
-                  if (score == null)
-                    const _IndeterminateScoreCircle(
-                        size: 180, spinning: false)
-                  else
-                    ScoreCircleWidget(
-                        score: score, size: 180, color: verdictColor),
-                  const SizedBox(height: 4),
-                  Text(
-                    score == null
-                        ? AppStrings.dashboardScoreUnavailable
-                        : AppStrings.scoreSecondaryLabel,
-                    style: Theme.of(context)
-                        .textTheme
-                        .labelSmall
-                        ?.copyWith(color: AppColors.textSecondary),
-                  ),
-                  const SizedBox(height: 12),
+                  // The verdict leads: the network it is about, when it was
+                  // measured, then the answer and its reasons.
                   Text(
                     // The data layer leaves the SSID null when the OS will not
                     // disclose it, so the fallback copy is decided here.
@@ -416,7 +400,7 @@ class _SuccessView extends StatelessWidget {
                         .labelSmall
                         ?.copyWith(color: AppColors.textSecondary),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 10),
                   VerdictChip(level: verdict.level),
                   const SizedBox(height: 16),
 
@@ -427,6 +411,30 @@ class _SuccessView extends StatelessWidget {
                   // the verdict ignores, contradicted a "Secure" headline.
                   // The blocked count is in the card below.
                   VerdictCard(verdict: verdict, onTap: onViewReport),
+                  const SizedBox(height: 20),
+
+                  // The score comes after the verdict and is drawn smaller: it is
+                  // a summary of the checks, and a large number above the words
+                  // "Not secure" read as the answer (issue #20).
+                  if (score == null)
+                    const _IndeterminateScoreCircle(
+                        size: 120, spinning: false)
+                  else
+                    ScoreCircleWidget(
+                        score: score,
+                        size: 120,
+                        strokeWidth: 10,
+                        color: verdictColor),
+                  const SizedBox(height: 4),
+                  Text(
+                    score == null
+                        ? AppStrings.dashboardScoreUnavailable
+                        : AppStrings.scoreSecondaryLabel,
+                    style: Theme.of(context)
+                        .textTheme
+                        .labelSmall
+                        ?.copyWith(color: AppColors.textSecondary),
+                  ),
 
                   // Names a verdict that was measured but could not be graded.
                   if (result.score.ungraded.isNotEmpty) ...[

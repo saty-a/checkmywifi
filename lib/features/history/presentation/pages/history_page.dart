@@ -353,10 +353,24 @@ class _EntryDetailSheet extends StatelessWidget {
           AppStrings.reportChecksSection,
           AppStrings.checksPassed(entry.checksPassed, entry.checksMeasured),
         ),
+      // By cause where the entry stored it, as the dashboard counts them.
+      // Entries written before the split keep their single total.
       if (entry.checksUnavailable > 0)
         (
           AppStrings.checkUnavailable,
-          AppStrings.checksUnavailableCount(entry.checksUnavailable),
+          switch (entry.unavailableByCause) {
+            null => AppStrings.checksUnavailableCount(entry.checksUnavailable),
+            final counts => [
+                if (counts.unmeasurable > 0)
+                  AppStrings.checksNotMeasuredHere(counts.unmeasurable),
+                if (counts.unconfirmed > 0)
+                  AppStrings.checksNotConfirmed(counts.unconfirmed),
+                if (counts.notOverWifi > 0)
+                  AppStrings.checksNotOverWifi(counts.notOverWifi),
+                if (counts.blocked > 0)
+                  AppStrings.checksBlockedByNetwork(counts.blocked),
+              ].join('\n'),
+          },
         ),
       (
         AppStrings.historyRecordedLabel,

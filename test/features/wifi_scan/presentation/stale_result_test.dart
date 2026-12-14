@@ -126,6 +126,19 @@ void main() {
     });
   }
 
+  testWidgets('Home puts the verdict above the score', (tester) async {
+    await pumpPage(tester, const DashboardPage());
+
+    final verdictTop = tester.getTopLeft(verdict).dy;
+    final scoreTop =
+        tester.getTopLeft(find.text(AppStrings.scoreSecondaryLabel)).dy;
+    final nameTop = tester.getTopLeft(find.text('CafeNet')).dy;
+
+    expect(nameTop, lessThan(verdictTop));
+    expect(verdictTop, lessThan(scoreTop),
+        reason: 'the score is a summary, so it comes after the answer');
+  });
+
   testWidgets('Reports opened after a failed scan shows the failure',
       (tester) async {
     whenListen(

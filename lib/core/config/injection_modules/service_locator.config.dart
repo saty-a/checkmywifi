@@ -108,6 +108,7 @@ extension GetItInjectableX on _i174.GetIt {
       () => _i765.WifiScanBloc(
         gh<_i262.PerformWifiScanUseCase>(),
         gh<_i235.SaveScanResultUseCase>(),
+        gh<_i851.GetScanHistoryUseCase>(),
         gh<_i506.ScanPermissionGate>(),
       ),
     );
