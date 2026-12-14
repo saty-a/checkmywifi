@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:checkmywifi/features/history/data/models/scan_history_model.dart';
+import 'package:checkmywifi/features/history/domain/entities/scan_history_entry.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/entities/security_verdict.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -189,6 +190,52 @@ void main() {
 
       expect(decoded.score, 88);
       expect(decoded.channel, 36);
+    });
+  });
+
+  group('unavailable checks by cause', () {
+    const byCause = UnavailableCounts(unmeasurable: 1, blocked: 1);
+
+    ScanHistoryModel withCounts(UnavailableCounts? counts) =>
+        ScanHistoryModel.fromEntity(ScanHistoryEntry(
+          id: '1',
+          timestamp: timestamp,
+          checksUnavailable: 2,
+          unavailableByCause: counts,
+        ));
+
+    test('survive a round trip', () {
+      final decoded = roundTrip(withCounts(byCause));
+
+      expect(decoded.unavailableByCause, byCause);
+      expect(decoded.checksUnavailable, 2);
+    });
+
+    test('are absent from entries that stored the total alone, which keep '
+        'that total', () {
+      final decoded = roundTrip(current());
+
+      expect(decoded.unavailableByCause, isNull);
+      expect(decoded.checksUnavailable, 2);
+      expect(current().toJson().containsKey('unavailableByCause'), isFalse);
+    });
+
+    test('are dropped when they do not add up to the total, or are not '
+        'counts', () {
+      for (final bad in <Object?>[
+        {'unmeasurable': 1},
+        {'unmeasurable': 3, 'blocked': -1},
+        'two',
+        [1, 1],
+      ]) {
+        final json = withCounts(byCause).toJson()
+          ..['unavailableByCause'] = bad;
+        final decoded = ScanHistoryModel.fromJson(json);
+
+        expect(decoded.unavailableByCause, isNull,
+            reason: jsonEncode(bad));
+        expect(decoded.checksUnavailable, 2);
+      }
     });
   });
 }

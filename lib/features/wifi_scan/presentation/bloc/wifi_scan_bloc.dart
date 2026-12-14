@@ -1,5 +1,6 @@
 import 'dart:developer' as developer;
 
+import 'package:dartz/dartz.dart' show Either;
 import 'package:equatable/equatable.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -7,11 +8,14 @@ import 'package:injectable/injectable.dart';
 
 import '../../domain/entities/scan_permission.dart';
 import '../../domain/entities/scan_result.dart';
+import '../../domain/entities/security_verdict.dart';
 import '../../domain/repositories/scan_permission_gate.dart';
 import '../../domain/usecases/perform_wifi_scan_usecase.dart';
 import '../../../history/domain/entities/scan_history_entry.dart';
+import '../../../history/domain/usecases/get_scan_history_usecase.dart';
 import '../../../history/domain/usecases/save_scan_result_usecase.dart';
 import '../../../../core/constants/app_strings.dart';
+import '../../../../core/error/failures.dart';
 import '../../../../core/usecases/usecase.dart';
 
 part 'wifi_scan_event.dart';
@@ -50,6 +54,7 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
   WifiScanBloc(
     this._performScan,
     this._saveScanResult,
+    this._getScanHistory,
     this._permissions,
   ) : super(const WifiScanInitial()) {
     on<WifiScanStarted>(_onScanStarted);
@@ -60,11 +65,23 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
 
   final PerformWifiScanUseCase _performScan;
   final SaveScanResultUseCase _saveScanResult;
+  final GetScanHistoryUseCase _getScanHistory;
   final ScanPermissionGate _permissions;
 
-  /// What the last scan written to history observed, and when.
+  /// What the newest history entry observed, and when: the last one this bloc
+  /// wrote, or before it has written any, the newest one in storage.
   String? _lastPersistedKey;
   DateTime? _lastPersistedAt;
+
+  /// Whether the two fields above have been filled from storage since the
+  /// app started. Until they are, they are empty, and the first scan after
+  /// every start would be written even when it repeats the newest entry.
+  bool _filterSeeded = false;
+
+  /// True until the first scan since the app started has begun. Nobody asked
+  /// for that scan: the dashboard starts it. It is recorded like an automatic
+  /// one, so History does not count how often the app was opened.
+  bool _firstScan = true;
 
   /// Bumped by every history erase. A write that was already in flight when
   /// the erase landed may have been deleted by it, so it must not re-arm the
@@ -127,6 +144,8 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
       WifiScanHistoryCleared event, Emitter<WifiScanState> emit) {
     _lastPersistedKey = null;
     _lastPersistedAt = null;
+    // Storage is empty now, so there is nothing left to read the filter from.
+    _filterSeeded = true;
     _historyGeneration++;
   }
 
@@ -139,6 +158,9 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
   }) async {
     if (_scanRunning) return;
     _scanRunning = true;
+    // A first scan that prompts was asked for by the user, so it stays manual.
+    final unrequested = automatic || (_firstScan && !prompt);
+    _firstScan = false;
     ScanPermission? permission;
     try {
       emit(const WifiScanInProgress());
@@ -151,7 +173,7 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
         return;
       }
 
-      await _scan(emit, permission, automatic: automatic);
+      await _scan(emit, permission, automatic: unrequested);
     } catch (error, stackTrace) {
       // The use cases fold their failures into an Either, so nothing here is
       // expected to throw. If something does anyway, it is reported, and the
@@ -258,17 +280,87 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
   /// unnamed network it holds the addresses alone, which do not identify it.
   static String _observationOf(ScanResult result) {
     final info = result.wifiInfo;
-    return <String>[
-      if (info.bssid != null) 'bssid:${info.bssid}',
-      if (info.ssid != null) 'ssid:${info.ssid}',
-      if (info.gatewayIp != null) 'gw:${info.gatewayIp}',
-      if (info.ipAddress != null) 'ip:${info.ipAddress}',
-      'verdict:${result.verdict.level.name}',
-      'score:${result.scoreValue}',
-    ].join('|');
+    return _observation(
+      bssid: info.bssid,
+      ssid: info.ssid,
+      ipAddress: info.ipAddress,
+      verdict: result.verdict.level,
+      score: result.scoreValue,
+    );
   }
 
-  /// Whether [result] only repeats the entry written last.
+  /// The same string for a stored entry, so a scan can be compared with an
+  /// entry written before the app last started. An entry from before the
+  /// verdict existed has none, and so matches no scan.
+  static String _observationOfEntry(ScanHistoryEntry entry) => _observation(
+        bssid: entry.bssid,
+        ssid: entry.ssid,
+        ipAddress: entry.ipAddress,
+        verdict: entry.verdict,
+        score: entry.score,
+      );
+
+  /// Built only from what a history entry stores. The gateway address was
+  /// part of it once; entries do not keep it, and the device's own address
+  /// already narrows a named network.
+  static String _observation({
+    required String? bssid,
+    required String? ssid,
+    required String? ipAddress,
+    required VerdictLevel? verdict,
+    required int? score,
+  }) =>
+      <String>[
+        if (bssid != null) 'bssid:$bssid',
+        if (ssid != null) 'ssid:$ssid',
+        if (ipAddress != null) 'ip:$ipAddress',
+        'verdict:${verdict?.name}',
+        'score:$score',
+      ].join('|');
+
+  /// Fills the duplicate filter from the newest stored entry, once per start.
+  ///
+  /// A read that fails leaves the filter as it is and is tried again before
+  /// the next write: the worst case is one repeated entry, as before.
+  Future<void> _seedFilterFromHistory() async {
+    if (_filterSeeded) return;
+    final generation = _historyGeneration;
+    final Either<Failure, List<ScanHistoryEntry>> stored;
+    try {
+      stored = await _getScanHistory(const NoParams());
+    } catch (error, stackTrace) {
+      // The scan succeeded; a history read must not turn it into a failure.
+      developer.log(
+        'History could not be read to compare the scan with its newest entry.',
+        name: 'WifiScanBloc',
+        error: error,
+        stackTrace: stackTrace,
+      );
+      return;
+    }
+    // Erased while the read was in flight: what it returned is gone, and the
+    // erase has already marked the filter as filled.
+    if (_filterSeeded || generation != _historyGeneration) return;
+
+    stored.fold(
+      (failure) => developer.log(
+        'History could not be read to compare the scan with its newest '
+        'entry: ${failure.message}',
+        name: 'WifiScanBloc',
+      ),
+      (entries) {
+        _filterSeeded = true;
+        if (entries.isEmpty) return;
+        // The newest by time, whatever order storage returns them in.
+        final newest = entries.reduce(
+            (a, b) => b.timestamp.isAfter(a.timestamp) ? b : a);
+        _lastPersistedKey = _observationOfEntry(newest);
+        _lastPersistedAt = newest.timestamp;
+      },
+    );
+  }
+
+  /// Whether [result] only repeats the newest entry in History.
   ///
   /// The user asked for a manual scan, so it is skipped only inside the
   /// window and only for a network that has a name. Nobody asked for an
@@ -292,6 +384,7 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
     ScanResult result, {
     required bool automatic,
   }) async {
+    await _seedFilterFromHistory();
     if (_repeatsLastEntry(result, automatic: automatic)) {
       return const _HistoryWrite(saved: false, warning: null);
     }
@@ -314,6 +407,12 @@ class WifiScanBloc extends Bloc<WifiScanEvent, WifiScanState> {
       checksPassed: result.passedCount,
       checksFailed: result.failedCount,
       checksUnavailable: result.unavailableCount,
+      unavailableByCause: UnavailableCounts(
+        unmeasurable: result.unmeasurableCount,
+        unconfirmed: result.unconfirmedCount,
+        notOverWifi: result.notOverWifiCount,
+        blocked: result.blockedCount,
+      ),
     );
 
     final generation = _historyGeneration;

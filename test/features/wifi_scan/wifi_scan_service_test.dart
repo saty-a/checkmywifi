@@ -1260,6 +1260,39 @@ void main() {
     });
   });
 
+  group('reads that do not answer', () {
+    test('a stalled interface list is a VPN readout with no verdict', () {
+      final check = WifiScanService.vpnOverBudget();
+
+      expect(check.kind, SecurityCheckKind.vpn);
+      expect(check.informational, isTrue);
+      expect(check.present, isNull);
+      expect(check.detail, contains('VPN state unknown'));
+    });
+
+    test('a stalled access-point scan is unavailable, and says why', () {
+      final scan = WifiScanService.scanOverBudget();
+
+      expect(scan.status, ApScanStatus.unavailable);
+      expect(scan.isOk, isFalse);
+      expect(scan.accessPoints, isEmpty);
+      expect(scan.reason, contains('did not finish'));
+    });
+
+    test('a stalled scan leaves the evil-twin check unavailable, not passed',
+        () {
+      final service = WifiScanService(_CountingGate());
+      final check = service.detectEvilTwin(
+        WifiScanService.scanOverBudget(),
+        _on('Home', bssid: 'a4:2b:b0:00:00:01'),
+      );
+
+      expect(check.status, SecurityCheckStatus.unavailable);
+      expect(check.cause, UnavailableCause.platform);
+      expect(check.detail, contains('did not finish'));
+    });
+  });
+
   group('WifiScanService instance', () {
     late _CountingGate gate;
     late WifiScanService service;

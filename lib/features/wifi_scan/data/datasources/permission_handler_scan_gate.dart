@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:injectable/injectable.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -17,9 +20,32 @@ import '../../domain/repositories/scan_permission_gate.dart';
 /// manifest name for it, so it reports it refused without ever showing a
 /// dialog. Requiring it made every phone on Android 12 or older look
 /// permanently unable to scan.
+///
+/// Every status read has a budget of its own, so a platform channel that never
+/// answers ends the scan with "permission state unreadable" instead of leaving
+/// it running. The prompt has none: it waits for the user.
 @LazySingleton(as: ScanPermissionGate)
 class PermissionHandlerScanGate implements ScanPermissionGate {
-  const PermissionHandlerScanGate();
+  const PermissionHandlerScanGate() : readBudget = kPermissionReadBudget;
+
+  /// For tests, which cannot wait the real budget out.
+  @visibleForTesting
+  const PermissionHandlerScanGate.withBudget(this.readBudget);
+
+  /// How long one status read may take. A read answers in milliseconds.
+  static const Duration kPermissionReadBudget = Duration(seconds: 3);
+
+  final Duration readBudget;
+
+  /// Throws [TimeoutException] when [read] has not answered within the budget.
+  Future<T> _within<T>(Future<T> read) => read.timeout(
+        readBudget,
+        onTimeout: () => throw TimeoutException(
+          'The permission state did not answer within '
+          '${readBudget.inMilliseconds} ms.',
+          readBudget,
+        ),
+      );
 
   /// While-in-use is all the scan needs; SpotSafe never reads location in the
   /// background.
@@ -32,17 +58,18 @@ class PermissionHandlerScanGate implements ScanPermissionGate {
 
   @override
   Future<ScanPermission> read() async {
-    if (!await _location.serviceStatus.isEnabled) return _serviceOff;
-    return _fromStatus(await _location.status);
+    if (!await _within(_location.serviceStatus.isEnabled)) return _serviceOff;
+    return _fromStatus(await _within(_location.status));
   }
 
   @override
   Future<ScanPermission> request() async {
     // The service is a device-wide switch: prompting for a permission cannot
     // turn it on, so saying so beats a dialog that changes nothing.
-    if (!await _location.serviceStatus.isEnabled) return _serviceOff;
+    if (!await _within(_location.serviceStatus.isEnabled)) return _serviceOff;
 
     try {
+      // Not budgeted: the dialog stays up for as long as the user takes.
       await _location.request();
     } on PlatformException {
       // "A request for permissions is already running", or no activity to
@@ -56,7 +83,7 @@ class PermissionHandlerScanGate implements ScanPermissionGate {
     // The status check requires FINE as well, and FINE is what scan results
     // and the network's name need from Android 10 on. On iPhone the status
     // is the same answer the prompt gave.
-    return _fromStatus(await _location.status);
+    return _fromStatus(await _within(_location.status));
   }
 
   static ScanPermission _fromStatus(PermissionStatus status) {

@@ -32,6 +32,7 @@ class ScanHistoryModel extends ScanHistoryEntry {
     super.checksPassed,
     super.checksFailed,
     super.checksUnavailable,
+    super.unavailableByCause,
   });
 
   /// Tolerant of entries written by the old schema.
@@ -59,6 +60,8 @@ class ScanHistoryModel extends ScanHistoryEntry {
     final ssid = _string(json['ssid']);
     final securityType = _string(json['securityType']);
 
+    final checksUnavailable = _int(json['checksUnavailable']) ?? 0;
+
     return ScanHistoryModel(
       id: _string(json['id']) ?? timestamp.millisecondsSinceEpoch.toString(),
       timestamp: timestamp,
@@ -77,7 +80,9 @@ class ScanHistoryModel extends ScanHistoryEntry {
       // all; a zero tally is hidden by the UI rather than printed.
       checksPassed: legacy ? 0 : _int(json['checksPassed']) ?? 0,
       checksFailed: legacy ? 0 : _int(json['checksFailed']) ?? 0,
-      checksUnavailable: _int(json['checksUnavailable']) ?? 0,
+      checksUnavailable: checksUnavailable,
+      unavailableByCause:
+          _unavailableByCause(json['unavailableByCause'], checksUnavailable),
     );
   }
 
@@ -96,6 +101,15 @@ class ScanHistoryModel extends ScanHistoryEntry {
         'checksPassed': checksPassed,
         'checksFailed': checksFailed,
         'checksUnavailable': checksUnavailable,
+        // Left out when unknown, so an entry read from the older schema is
+        // written back as it was found.
+        if (unavailableByCause case final counts?)
+          'unavailableByCause': {
+            'unmeasurable': counts.unmeasurable,
+            'unconfirmed': counts.unconfirmed,
+            'notOverWifi': counts.notOverWifi,
+            'blocked': counts.blocked,
+          },
       };
 
   factory ScanHistoryModel.fromEntity(ScanHistoryEntry entry) {
@@ -114,7 +128,29 @@ class ScanHistoryModel extends ScanHistoryEntry {
       checksPassed: entry.checksPassed,
       checksFailed: entry.checksFailed,
       checksUnavailable: entry.checksUnavailable,
+      unavailableByCause: entry.unavailableByCause,
     );
+  }
+
+  /// The split by cause, or null when the entry has none it can trust: older
+  /// entries stored the total alone, and a split that is malformed, negative
+  /// or does not add up to [total] is dropped in favour of that total.
+  static UnavailableCounts? _unavailableByCause(Object? value, int total) {
+    if (value is! Map) return null;
+    final unmeasurable = _int(value['unmeasurable']) ?? 0;
+    final unconfirmed = _int(value['unconfirmed']) ?? 0;
+    final notOverWifi = _int(value['notOverWifi']) ?? 0;
+    final blocked = _int(value['blocked']) ?? 0;
+    if (unmeasurable < 0 || unconfirmed < 0 || notOverWifi < 0 || blocked < 0) {
+      return null;
+    }
+    final counts = UnavailableCounts(
+      unmeasurable: unmeasurable,
+      unconfirmed: unconfirmed,
+      notOverWifi: notOverWifi,
+      blocked: blocked,
+    );
+    return counts.total == total ? counts : null;
   }
 
   static String? _string(Object? value) {

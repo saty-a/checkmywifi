@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:injectable/injectable.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 
@@ -56,6 +57,18 @@ const _kProbeBudget = Duration(seconds: 14);
 /// never returns; the repository's own deadline cannot do that, because it
 /// abandons the measurement without unwinding it.
 const _kMeasureDeadline = Duration(seconds: 20);
+
+/// The longest a quick platform read may take: the permission state, the
+/// interface list, and each address read behind the encryption check. They
+/// answer in milliseconds. One that does not is reported as not measured, so
+/// it cannot cost the scan the probes that did finish.
+const _kReadBudget = Duration(seconds: 3);
+
+/// The longest the access-point scan may take. Starting a scan and reading
+/// its results is slower than the reads above. The worst case still fits the
+/// measurement deadline: 4 s for the connection reader, then 3 + 8 + 3 s for
+/// the permission, the scan and the address reads, is 18 of the 20 seconds.
+const _kScanBudget = Duration(seconds: 8);
 
 /// One complete set of measurements taken from the device.
 class NetworkMeasurement {
@@ -121,7 +134,9 @@ class WifiScanService {
         onTimeout: () => _overBudget(SecurityCheckKind.tls, 'TLS Certificate'));
     final latencyFuture = _probes.checkLatency().timeout(_kProbeBudget,
         onTimeout: () => _overBudget(SecurityCheckKind.latency, 'Latency'));
-    final tunnelFuture = _probes.checkVpnTunnel();
+    final tunnelFuture = _probes
+        .checkVpnTunnel()
+        .timeout(_kReadBudget, onTimeout: vpnOverBudget);
 
     final connection = await _connection.read();
     final radio = await _readRadio(connection);
@@ -162,6 +177,47 @@ class WifiScanService {
         checkProxy(connection),
       ],
     );
+  }
+
+  /// The VPN readout when the interface list never answered. Informational
+  /// like every VPN result, with no verdict either way.
+  @visibleForTesting
+  static SecurityCheckModel vpnOverBudget() =>
+      SecurityCheckModel.informational(
+        kind: SecurityCheckKind.vpn,
+        name: 'VPN Tunnel',
+        present: null,
+        detail: 'The interface list did not answer within '
+            '${_kReadBudget.inSeconds} seconds — VPN state unknown.',
+      );
+
+  /// What the permission read reports when it did not answer, or failed.
+  static const String permissionReadOverBudget =
+      'The location permission could not be read — the network name '
+      'and the access point\'s security settings cannot be read. Every check '
+      'that does not need the radio still ran.';
+
+  /// What the access-point scan reports when it never answered.
+  @visibleForTesting
+  static ApScanResult scanOverBudget() => ApScanResult(
+        status: ApScanStatus.unavailable,
+        reason: 'The access-point scan did not finish within '
+            '${_kScanBudget.inSeconds} seconds, so the access point\'s '
+            'security settings and its duplicates could not be read.',
+      );
+
+  /// [read]'s answer, or [onOver] when it has not come within [budget]. A read
+  /// that throws is [onOver] too: a field that could not be read stays empty.
+  static Future<T> _within<T>(
+    Future<T> read,
+    Duration budget,
+    T Function() onOver,
+  ) async {
+    try {
+      return await read.timeout(budget, onTimeout: onOver);
+    } catch (_) {
+      return onOver();
+    }
   }
 
   static SecurityCheckModel _overBudget(SecurityCheckKind kind, String name) =>
@@ -250,22 +306,30 @@ class WifiScanService {
       throw const ScanException(_kNotOnWifi);
     }
 
-    final permission = await _permissions.read();
+    // Null when the read never answered: the scan goes on with the radio
+    // reported as unavailable, like a refusal, but not blamed on one.
+    final ScanPermission? permission = await _within<ScanPermission?>(
+        _permissions.read(), _kReadBudget, () => null);
 
-    if (!permission.granted) {
+    if (permission == null || !permission.granted) {
+      final stalled = permission == null;
       final serviceOff =
-          permission.problem == ScanPermissionProblem.serviceOff;
+          permission?.problem == ScanPermissionProblem.serviceOff;
       // iOS never lets an app list access points, permission or not, so the
       // evil-twin check is a platform limit there, not a permission one.
       final scan = connection.isIos
-          ? await _scanner.scan()
+          ? await _scanWithinBudget()
           : ApScanResult(
-              status: serviceOff
-                  ? ApScanStatus.locationServiceDisabled
-                  : ApScanStatus.permissionDenied,
-              reason: serviceOff
-                  ? _kLocationServiceOffReason
-                  : _kPermissionDeniedReason,
+              status: stalled
+                  ? ApScanStatus.unavailable
+                  : serviceOff
+                      ? ApScanStatus.locationServiceDisabled
+                      : ApScanStatus.permissionDenied,
+              reason: stalled
+                  ? permissionReadOverBudget
+                  : serviceOff
+                      ? _kLocationServiceOffReason
+                      : _kPermissionDeniedReason,
             );
       // The identity fields are read anyway: Android still discloses the IP
       // and the gateway without location permission, and Android 12+ still
@@ -276,14 +340,19 @@ class WifiScanService {
       return (
         scan: scan,
         wifiInfo: built.info,
-        encryptionCause: UnavailableCause.permission,
+        encryptionCause: stalled
+            ? UnavailableCause.platform
+            : UnavailableCause.permission,
       );
     }
 
-    final scan = await _scanner.scan();
+    final scan = await _scanWithinBudget();
     final built = await _buildWifiInfo(scan, connection);
     return (scan: scan, wifiInfo: built.info, encryptionCause: built.cause);
   }
+
+  Future<ApScanResult> _scanWithinBudget() =>
+      _within(_scanner.scan(), _kScanBudget, scanOverBudget);
 
   /// Reads the connected network's identity and its real security settings.
   ///
@@ -299,13 +368,24 @@ class WifiScanService {
     try {
       // Each read stands alone: one platform error loses that field, not the
       // whole scan and the probes that already finished.
-      final rawSsid = await _orNull(_networkInfo.getWifiName);
-      final rawBssid = await _orNull(_networkInfo.getWifiBSSID);
-      final ip = await _orNull(_networkInfo.getWifiIP);
-      final gateway = await _orNull(_networkInfo.getWifiGatewayIP);
+      //
+      // They are read side by side, each within its own budget: one that
+      // never answers leaves its field empty and costs the scan three
+      // seconds, not the sum of every read after it.
+      final reads = await Future.wait(<Future<String?>>[
+        _orNull(_networkInfo.getWifiName),
+        _orNull(_networkInfo.getWifiBSSID),
+        _orNull(_networkInfo.getWifiIP),
+        _orNull(_networkInfo.getWifiGatewayIP),
+        _orNull(_networkInfo.getWifiSubmask),
+      ]);
+      final rawSsid = reads[0];
+      final rawBssid = reads[1];
+      final ip = reads[2];
+      final gateway = reads[3];
       // Android initialises the submask to "" and swallows the exception, so an
       // empty string means "unavailable" exactly as null does.
-      final submask = await _orNull(_networkInfo.getWifiSubmask);
+      final submask = reads[4];
 
       // The connection reader and network_info_plus read the same OS fields;
       // either one may be the one that got an answer.
@@ -384,9 +464,11 @@ class WifiScanService {
     }
   }
 
+  /// [read]'s answer, or null when it threw or did not answer within the
+  /// budget.
   static Future<String?> _orNull(Future<String?> Function() read) async {
     try {
-      return await read();
+      return await read().timeout(_kReadBudget, onTimeout: () => null);
     } catch (_) {
       return null;
     }

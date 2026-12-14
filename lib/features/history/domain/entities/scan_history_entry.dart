@@ -24,6 +24,7 @@ class ScanHistoryEntry extends Equatable {
     this.checksPassed = 0,
     this.checksFailed = 0,
     this.checksUnavailable = 0,
+    this.unavailableByCause,
   });
 
   final String id;
@@ -60,6 +61,11 @@ class ScanHistoryEntry extends Equatable {
   /// Checks that could not run at all — on iOS this is never zero.
   final int checksUnavailable;
 
+  /// [checksUnavailable] split by what stopped the checks, as the dashboard
+  /// counts them. Null for entries written before the split was stored: those
+  /// kept the total alone, and the cause cannot be recovered from it.
+  final UnavailableCounts? unavailableByCause;
+
   int get checksMeasured => checksPassed + checksFailed;
 
   @override
@@ -78,5 +84,37 @@ class ScanHistoryEntry extends Equatable {
         checksPassed,
         checksFailed,
         checksUnavailable,
+        unavailableByCause,
       ];
+}
+
+/// How many checks gave no result, by cause. The four counts are the ones
+/// `ScanResult` reports (`unmeasurableCount`, `unconfirmedCount`,
+/// `notOverWifiCount` and `blockedCount`) and add up to the entry's
+/// `checksUnavailable`.
+class UnavailableCounts extends Equatable {
+  const UnavailableCounts({
+    this.unmeasurable = 0,
+    this.unconfirmed = 0,
+    this.notOverWifi = 0,
+    this.blocked = 0,
+  });
+
+  /// This device could not measure them: the platform, a permission or a
+  /// setting on the phone.
+  final int unmeasurable;
+
+  /// Certificate dates that did not fit the phone's clock.
+  final int unconfirmed;
+
+  /// They travelled through a VPN or over another network.
+  final int notOverWifi;
+
+  /// The network stopped them, or they could not run without saying why.
+  final int blocked;
+
+  int get total => unmeasurable + unconfirmed + notOverWifi + blocked;
+
+  @override
+  List<Object?> get props => [unmeasurable, unconfirmed, notOverWifi, blocked];
 }

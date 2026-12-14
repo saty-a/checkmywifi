@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:checkmywifi/features/wifi_scan/data/datasources/permission_handler_scan_gate.dart';
 import 'package:checkmywifi/features/wifi_scan/domain/entities/scan_permission.dart';
 import 'package:flutter/services.dart';
@@ -17,7 +19,19 @@ class FakePermissionHandlerPlatform extends PermissionHandlerPlatform {
     this.requestAnswer,
     this.statusAfterRequest,
     this.requestThrows = false,
+    this.statusNeverAnswers = false,
+    this.serviceNeverAnswers = false,
+    this.statusNeverAnswersAfterRequest = false,
   });
+
+  /// Simulates a platform channel that never replies to a status check.
+  final bool statusNeverAnswers;
+
+  /// Simulates a platform channel that never replies to a service check.
+  final bool serviceNeverAnswers;
+
+  /// The status read answers before the prompt but not after it closes.
+  final bool statusNeverAnswersAfterRequest;
 
   ServiceStatus service;
 
@@ -48,12 +62,17 @@ class FakePermissionHandlerPlatform extends PermissionHandlerPlatform {
   @override
   Future<PermissionStatus> checkPermissionStatus(Permission permission) async {
     statusChecks.add(permission);
+    if (statusNeverAnswers ||
+        (statusNeverAnswersAfterRequest && requests.isNotEmpty)) {
+      return Completer<PermissionStatus>().future;
+    }
     return status;
   }
 
   @override
   Future<ServiceStatus> checkServiceStatus(Permission permission) async {
     serviceChecks.add(permission);
+    if (serviceNeverAnswers) return Completer<ServiceStatus>().future;
     return service;
   }
 
@@ -136,6 +155,62 @@ void main() {
     });
   });
 
+  group('a status read that never answers', () {
+    // A real budget is seconds; these only need to be shorter than the test.
+    const impatient =
+        PermissionHandlerScanGate.withBudget(Duration(milliseconds: 50));
+
+    test('read() gives up on the permission status instead of waiting',
+        () async {
+      install(FakePermissionHandlerPlatform(statusNeverAnswers: true));
+
+      await expectLater(impatient.read(), throwsA(isA<TimeoutException>()));
+    });
+
+    test('read() gives up on the service status too', () async {
+      install(FakePermissionHandlerPlatform(serviceNeverAnswers: true));
+
+      await expectLater(impatient.read(), throwsA(isA<TimeoutException>()));
+      expect(fake.statusChecks, isEmpty);
+    });
+
+    test('request() gives up on the service status before the prompt, and '
+        'does not prompt', () async {
+      install(FakePermissionHandlerPlatform(serviceNeverAnswers: true));
+
+      await expectLater(
+          impatient.request(), throwsA(isA<TimeoutException>()));
+      expect(fake.requests, isEmpty);
+    });
+
+    test('request() gives up on the status read after the prompt closed',
+        () async {
+      install(FakePermissionHandlerPlatform(
+        statusNeverAnswersAfterRequest: true,
+      ));
+
+      await expectLater(
+          impatient.request(), throwsA(isA<TimeoutException>()));
+      expect(fake.requests, hasLength(1));
+    });
+
+    test('a read that answers in time is not cut short', () async {
+      install(FakePermissionHandlerPlatform(status: PermissionStatus.granted));
+
+      expect(await impatient.read(), _granted);
+    });
+
+    test('the prompt itself is not on the budget', () async {
+      // The user may take far longer than the budget to answer the dialog.
+      install(_SlowPromptPlatform(
+        const Duration(milliseconds: 200),
+        PermissionStatus.granted,
+      ));
+
+      expect(await impatient.request(), _granted);
+    });
+  });
+
   group('request()', () {
     test('a grant is read back as granted', () async {
       install(FakePermissionHandlerPlatform(
@@ -215,4 +290,19 @@ void main() {
           reason: 'status $status');
     }
   });
+}
+
+/// A platform whose prompt stays up for [delay] before the user answers.
+class _SlowPromptPlatform extends FakePermissionHandlerPlatform {
+  _SlowPromptPlatform(this.delay, PermissionStatus answer)
+      : super(status: PermissionStatus.denied, statusAfterRequest: answer);
+
+  final Duration delay;
+
+  @override
+  Future<Map<Permission, PermissionStatus>> requestPermissions(
+      List<Permission> permissions) async {
+    await Future<void>.delayed(delay);
+    return super.requestPermissions(permissions);
+  }
 }
