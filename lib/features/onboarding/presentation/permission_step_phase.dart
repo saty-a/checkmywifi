@@ -12,6 +12,9 @@ enum PermissionStepPhase {
   granted,
   denied,
   permanentlyDenied,
+
+  /// iPhone: location is allowed, but with Precise Location off.
+  approximate,
   serviceOff,
 }
 
@@ -30,6 +33,7 @@ abstract final class PermissionStepTransitions {
       ScanPermissionProblem.serviceOff => PermissionStepPhase.serviceOff,
       ScanPermissionProblem.permanentlyDenied =>
         PermissionStepPhase.permanentlyDenied,
+      ScanPermissionProblem.approximate => PermissionStepPhase.approximate,
       ScanPermissionProblem.denied || null => PermissionStepPhase.denied,
     };
   }
@@ -59,6 +63,7 @@ abstract final class PermissionStepTransitions {
       ScanPermissionProblem.serviceOff => PermissionStepPhase.serviceOff,
       ScanPermissionProblem.permanentlyDenied =>
         PermissionStepPhase.permanentlyDenied,
+      ScanPermissionProblem.approximate => PermissionStepPhase.approximate,
       ScanPermissionProblem.denied || null => requested
           ? PermissionStepPhase.denied
           : PermissionStepPhase.notRequested,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../domain/entities/scan_permission.dart';
 import '../../domain/repositories/scan_permission_gate.dart';
+import 'connection_reader.dart';
 
 /// [ScanPermissionGate] over `permission_handler`.
 ///
@@ -26,11 +28,53 @@ import '../../domain/repositories/scan_permission_gate.dart';
 /// it running. The prompt has none: it waits for the user.
 @LazySingleton(as: ScanPermissionGate)
 class PermissionHandlerScanGate implements ScanPermissionGate {
-  const PermissionHandlerScanGate() : readBudget = kPermissionReadBudget;
+  const PermissionHandlerScanGate()
+      : readBudget = kPermissionReadBudget,
+        _forceIos = null,
+        _readPrecise = _readPreciseFromPlatform;
 
-  /// For tests, which cannot wait the real budget out.
+  /// For tests, which cannot wait the real budget out, and which may stand in
+  /// for an iPhone ([ios]) and its Precise Location setting ([readPrecise])
+  /// without running on one.
   @visibleForTesting
-  const PermissionHandlerScanGate.withBudget(this.readBudget);
+  const PermissionHandlerScanGate.withBudget(
+    this.readBudget, {
+    bool? ios,
+    Future<bool?> Function() readPrecise = _readPreciseFromPlatform,
+  })  : _forceIos = ios,
+        _readPrecise = readPrecise;
+
+  final bool? _forceIos;
+  final Future<bool?> Function() _readPrecise;
+
+  bool get _isIos => _forceIos ?? Platform.isIOS;
+
+  static Future<bool?> _readPreciseFromPlatform() async =>
+      (await const ConnectionReader().read()).preciseLocation;
+
+  /// On iPhone, "While Using" is reported the same whether Precise Location
+  /// is on or off, but only precise location makes iOS share the network name
+  /// and security type. The connection reader already carries the setting
+  /// (`CLLocationManager.accuracyAuthorization`).
+  ///
+  /// Only an explicit "off" counts. A read that fails, times out or does not
+  /// say leaves the permission granted: an unknown must not tell the user to
+  /// change a setting that may already be right.
+  Future<ScanPermission> _withPrecision(ScanPermission granted) async {
+    if (!_isIos) return granted;
+    try {
+      if (await _within(_readPrecise()) == false) return _approximate;
+    } catch (_) {
+      // Unknown: keep the grant.
+    }
+    return granted;
+  }
+
+  static const ScanPermission _approximate = ScanPermission(
+    granted: false,
+    problem: ScanPermissionProblem.approximate,
+    missing: <ScanPermissionKind>[ScanPermissionKind.location],
+  );
 
   /// How long one status read may take. A read answers in milliseconds.
   static const Duration kPermissionReadBudget = Duration(seconds: 3);
@@ -59,7 +103,7 @@ class PermissionHandlerScanGate implements ScanPermissionGate {
   @override
   Future<ScanPermission> read() async {
     if (!await _within(_location.serviceStatus.isEnabled)) return _serviceOff;
-    return _fromStatus(await _within(_location.status));
+    return _fromStatusWithPrecision(await _within(_location.status));
   }
 
   @override
@@ -83,7 +127,14 @@ class PermissionHandlerScanGate implements ScanPermissionGate {
     // The status check requires FINE as well, and FINE is what scan results
     // and the network's name need from Android 10 on. On iPhone the status
     // is the same answer the prompt gave.
-    return _fromStatus(await _within(_location.status));
+    return _fromStatusWithPrecision(await _within(_location.status));
+  }
+
+  Future<ScanPermission> _fromStatusWithPrecision(PermissionStatus status) {
+    final permission = _fromStatus(status);
+    return permission.granted
+        ? _withPrecision(permission)
+        : Future<ScanPermission>.value(permission);
   }
 
   static ScanPermission _fromStatus(PermissionStatus status) {

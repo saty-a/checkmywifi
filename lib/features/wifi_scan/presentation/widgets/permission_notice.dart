@@ -57,6 +57,8 @@ class PermissionNotice extends StatelessWidget {
       ScanPermissionProblem.serviceOff => AppStrings.permissionServiceOffBody,
       ScanPermissionProblem.permanentlyDenied =>
         AppStrings.permissionBlockedBody(names, missing.length, impact),
+      ScanPermissionProblem.approximate =>
+        AppStrings.permissionApproximateBody(impact),
       ScanPermissionProblem.denied =>
         AppStrings.permissionDeniedBody(names, missing.length, impact),
       null => AppStrings.permissionBody,
@@ -101,7 +103,8 @@ class PermissionNotice extends StatelessWidget {
             alignment: Alignment.centerLeft,
             // Only the system settings page can reverse a permanent denial;
             // for everything else the prompt itself is the fix.
-            child: problem == ScanPermissionProblem.permanentlyDenied
+            child: problem == ScanPermissionProblem.permanentlyDenied ||
+                    problem == ScanPermissionProblem.approximate
                 ? OutlinedButton.icon(
                     onPressed: openAppSettings,
                     icon: const Icon(Icons.settings_rounded, size: 16),
