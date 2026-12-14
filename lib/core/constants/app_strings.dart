@@ -260,6 +260,7 @@ abstract final class AppStrings {
   static const String reportCheckLatency = 'Latency';
   static const String reportCheckVpn = 'VPN Tunnel';
   static const String reportCheckProxy = 'Proxy';
+  static const String reportCheckHttpsDowngrade = 'HTTPS Downgrade';
 
   /// Badges. Four states, because a check that could not run is neither a pass
   /// nor a failure, a readout is neither, and a pass that earned part of its
@@ -332,6 +333,10 @@ abstract final class AppStrings {
   static const String reportFixLatency =
       'The connection is slow or unreachable. That is a quality problem, not '
       'necessarily a security one.';
+  static const String reportFixHttpsDowngrade =
+      'Something on this network answered plain web requests in place of the '
+      'real sites. Before you sign in anywhere, check that the address starts '
+      'with https://, or use a VPN.';
   static const String reportFixProxy =
       'Traffic on this network goes through a proxy. If you did not set it '
       'up and it is not your workplace\'s, remove it in this Wi-Fi network\'s '
@@ -562,6 +567,13 @@ abstract final class AppStrings {
   static const String reasonProxyInUseFix =
       'Whoever runs the proxy sees which sites you visit. Remove it in the '
       'Wi-Fi settings unless you set it up or your workplace requires it.';
+  static const String reasonHttpsDowngrade =
+      'The network answers in place of websites';
+  static const String reasonHttpsDowngradeFix =
+      'Sites that always send visitors on to HTTPS did not get to: something '
+      'here answered for them. A downgrade attack keeps you on an unencrypted '
+      'page this way, and a content filter does it too. Check for https:// '
+      'before you sign in, or use a VPN.';
   static const String reasonCaptivePortal = 'Sign-in page in the way';
   static const String reasonCaptivePortalFix =
       'This network wants you to sign in first. Sign in, then scan again — '

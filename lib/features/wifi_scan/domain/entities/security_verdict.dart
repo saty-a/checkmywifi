@@ -44,6 +44,7 @@ enum VerdictReasonCode {
   dnsTampering,
   evilTwinSuspicious,
   proxyInUse,
+  httpsDowngrade,
 
   // What stops a confident answer.
   captivePortal,

@@ -67,6 +67,7 @@ abstract final class EvaluateSecurityVerdict {
     final tls = of(SecurityCheckKind.tls);
     final vpn = of(SecurityCheckKind.vpn);
     final proxy = of(SecurityCheckKind.proxy);
+    final downgrade = of(SecurityCheckKind.httpsDowngrade);
 
     final critical = <VerdictReason>[];
     final warnings = <VerdictReason>[];
@@ -189,6 +190,15 @@ abstract final class EvaluateSecurityVerdict {
           severity,
           SecurityCheckKind.dns,
         );
+      }
+      // Not one of the checks a confident answer waits for: when it could
+      // not run, the answer stands on the others. A content filter's block
+      // page looks the same as an attack here, so it is a warning unless the
+      // probe itself says otherwise.
+      if (downgrade != null && downgrade.failed) {
+        add(VerdictReasonCode.httpsDowngrade,
+            downgrade.severity ?? FindingSeverity.warning,
+            SecurityCheckKind.httpsDowngrade);
       }
     }
 
