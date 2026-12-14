@@ -38,4 +38,29 @@ void main() {
     expect(body, isNot(contains(AppStrings.permissionChecksStillRan)));
     expect(body, endsWith(AppStrings.permissionImpactAndroid));
   });
+
+  testWidgets('approximate location says what is off and offers Settings, '
+      'not a prompt that cannot ask again', (tester) async {
+    const approximate = ScanPermission(
+      granted: false,
+      problem: ScanPermissionProblem.approximate,
+      missing: [ScanPermissionKind.location],
+    );
+    var asked = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: PermissionNotice(
+          permission: approximate,
+          onGrantPermission: () => asked++,
+          scanRan: true,
+        ),
+      ),
+    ));
+
+    expect(find.text(AppStrings.permissionTitle), findsOneWidget);
+    expect(find.textContaining('Precise Location is off'), findsOneWidget);
+    expect(find.text(AppStrings.permissionOpenSettings), findsOneWidget);
+    expect(find.text(AppStrings.permissionGrant), findsNothing);
+    expect(asked, 0);
+  });
 }

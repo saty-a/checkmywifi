@@ -148,6 +148,11 @@ class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
             icon: Icons.block_rounded,
             text: AppStrings.onboarding4Permanently,
           ),
+        PermissionStepPhase.approximate => (
+            color: AppColors.riskyAmber,
+            icon: Icons.info_outline_rounded,
+            text: AppStrings.onboarding4Approximate,
+          ),
         PermissionStepPhase.serviceOff => (
             color: AppColors.riskyAmber,
             icon: Icons.location_disabled_rounded,
@@ -199,7 +204,8 @@ class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
           GradientButton(
             label: switch (_phase) {
               PermissionStepPhase.granted => AppStrings.onboardingGetStarted,
-              PermissionStepPhase.permanentlyDenied =>
+              PermissionStepPhase.permanentlyDenied ||
+              PermissionStepPhase.approximate =>
                 AppStrings.onboarding4OpenSettings,
               // No prompt can switch the location service on, so the button
               // re-checks instead; coming back from settings re-checks too.
@@ -215,7 +221,9 @@ class _OnboardingStepPermissionState extends State<OnboardingStepPermission>
             onPressed: switch (_phase) {
               PermissionStepPhase.granted => () =>
                   _finish(const OnboardingCompleted()),
-              PermissionStepPhase.permanentlyDenied => () => openAppSettings(),
+              PermissionStepPhase.permanentlyDenied ||
+              PermissionStepPhase.approximate =>
+                () => openAppSettings(),
               PermissionStepPhase.serviceOff => () => _readStatus(),
               PermissionStepPhase.checking ||
               PermissionStepPhase.requesting =>
@@ -259,6 +267,10 @@ class _PermissionBadge extends StatelessWidget {
       PermissionStepPhase.denied => (
           AppColors.riskyAmber,
           Icons.location_off_rounded,
+        ),
+      PermissionStepPhase.approximate => (
+          AppColors.riskyAmber,
+          Icons.location_searching_rounded,
         ),
       PermissionStepPhase.serviceOff => (
           AppColors.riskyAmber,

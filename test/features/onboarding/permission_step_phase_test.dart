@@ -17,6 +17,11 @@ const _serviceOff = ScanPermission(
   granted: false,
   problem: ScanPermissionProblem.serviceOff,
 );
+const _approximate = ScanPermission(
+  granted: false,
+  problem: ScanPermissionProblem.approximate,
+  missing: [ScanPermissionKind.location],
+);
 
 void main() {
   group('afterRequest', () {
@@ -25,6 +30,7 @@ void main() {
       (_denied, PermissionStepPhase.denied),
       (_blocked, PermissionStepPhase.permanentlyDenied),
       (_serviceOff, PermissionStepPhase.serviceOff),
+      (_approximate, PermissionStepPhase.approximate),
       // A refusal that arrives without a problem is still a refusal, never
       // "not requested": the prompt did run.
       (ScanPermission(granted: false), PermissionStepPhase.denied),
@@ -54,6 +60,14 @@ void main() {
           PermissionStepPhase.permanentlyDenied),
       ('mount, service off', PermissionStepPhase.checking, false,
           _serviceOff, PermissionStepPhase.serviceOff),
+      // Location is allowed, so nothing is "not requested": the step says
+      // what is missing, and a prompt cannot ask for it again.
+      ('mount, Precise Location off', PermissionStepPhase.checking, false,
+          _approximate, PermissionStepPhase.approximate),
+      ('back from settings, still off', PermissionStepPhase.approximate, true,
+          _approximate, PermissionStepPhase.approximate),
+      ('back from settings, turned on', PermissionStepPhase.approximate, true,
+          _granted, PermissionStepPhase.granted),
 
       // The resume the permission dialog itself causes, after "Don't allow".
       ('resume after a fresh refusal keeps it', PermissionStepPhase.denied,

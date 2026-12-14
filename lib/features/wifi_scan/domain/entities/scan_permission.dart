@@ -20,7 +20,13 @@ enum ScanPermissionKind { location }
 /// rather than collapsed into one "denied": the location *service* is a
 /// device-wide switch that no app-settings page can flip, a plain denial can be
 /// asked again, and a permanent denial can only be reversed in system settings.
-enum ScanPermissionProblem { serviceOff, denied, permanentlyDenied }
+///
+/// [approximate] is iPhone only: location is allowed, but with Precise
+/// Location off, and iOS then withholds the network name and security type.
+/// The prompt cannot ask again, so like a permanent denial only the settings
+/// page can fix it. Android reports the same shortfall as [denied], because
+/// its status check already requires fine location.
+enum ScanPermissionProblem { serviceOff, denied, permanentlyDenied, approximate }
 
 /// The live answer the OS gave about the scan permissions.
 ///

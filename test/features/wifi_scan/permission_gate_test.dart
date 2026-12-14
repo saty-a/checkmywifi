@@ -211,6 +211,79 @@ void main() {
     });
   });
 
+  group('iPhone with Precise Location off', () {
+    PermissionHandlerScanGate iphone(Future<bool?> Function() precise) =>
+        PermissionHandlerScanGate.withBudget(
+          const Duration(milliseconds: 50),
+          ios: true,
+          readPrecise: precise,
+        );
+
+    const approximate = ScanPermission(
+      granted: false,
+      problem: ScanPermissionProblem.approximate,
+      missing: [ScanPermissionKind.location],
+    );
+
+    test('read() reports the missing precision, though the status is granted',
+        () async {
+      install(FakePermissionHandlerPlatform(status: PermissionStatus.granted));
+
+      expect(await iphone(() async => false).read(), approximate);
+    });
+
+    test('request() reports it after the prompt closed', () async {
+      install(FakePermissionHandlerPlatform(status: PermissionStatus.granted));
+
+      expect(await iphone(() async => false).request(), approximate);
+    });
+
+    test('Precise Location on is a plain grant', () async {
+      install(FakePermissionHandlerPlatform(status: PermissionStatus.granted));
+
+      expect(await iphone(() async => true).read(), _granted);
+    });
+
+    test('a setting that cannot be read leaves the grant alone', () async {
+      install(FakePermissionHandlerPlatform(status: PermissionStatus.granted));
+
+      expect(await iphone(() async => null).read(), _granted);
+      expect(await iphone(() async => throw StateError('no channel')).read(),
+          _granted);
+      expect(await iphone(() => Completer<bool?>().future).read(), _granted);
+    });
+
+    test('a refusal is reported as it was, with no precision read', () async {
+      install(FakePermissionHandlerPlatform(status: PermissionStatus.denied));
+      var asked = 0;
+
+      final result = await iphone(() async {
+        asked++;
+        return false;
+      }).read();
+
+      expect(result, _denied);
+      expect(asked, 0);
+    });
+
+    test('other platforms never read it: Android already needs fine location',
+        () async {
+      install(FakePermissionHandlerPlatform(status: PermissionStatus.granted));
+      var asked = 0;
+      final android = PermissionHandlerScanGate.withBudget(
+        const Duration(milliseconds: 50),
+        ios: false,
+        readPrecise: () async {
+          asked++;
+          return false;
+        },
+      );
+
+      expect(await android.read(), _granted);
+      expect(asked, 0);
+    });
+  });
+
   group('request()', () {
     test('a grant is read back as granted', () async {
       install(FakePermissionHandlerPlatform(

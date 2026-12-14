@@ -83,6 +83,12 @@ abstract final class AppStrings {
   static const String onboarding4ServiceOff =
       'Location is switched off on this device. Turn it on in the system '
       'settings, then come back here: SpotSafe cannot switch it on for you.';
+
+  /// iPhone: location is allowed, but Precise Location is off.
+  static const String onboarding4Approximate =
+      'Location is allowed, but Precise Location is off. iPhone then hides '
+      'the Wi-Fi network’s name and security type. Turn on Precise Location '
+      'in Settings › SpotSafe › Location.';
   static const String onboarding4OpenSettings = 'Open Settings';
   static const String onboarding4Continue = 'Continue Without It';
   static const String onboarding4WhyTitle = 'Why location?';
@@ -132,6 +138,12 @@ abstract final class AppStrings {
       '$names ${count == 1 ? 'is' : 'are'} blocked for SpotSafe. Only the '
       'system settings page can allow ${count == 1 ? 'it' : 'them'} again. '
       '$impact';
+
+  /// iPhone with location allowed but Precise Location off.
+  static String permissionApproximateBody(String impact) =>
+      'Precise Location is off for SpotSafe. iPhone hides the Wi-Fi network’s '
+      'name and security type from apps with approximate location only. Turn '
+      'on Precise Location in Settings › SpotSafe › Location. $impact';
 
   /// e.g. "Precise location was not granted. …".
   static String permissionDeniedBody(String names, int count, String impact) =>

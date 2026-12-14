@@ -54,6 +54,7 @@ enum NearbyBlocker {
     return switch (permission.problem) {
       ScanPermissionProblem.serviceOff => serviceOff,
       ScanPermissionProblem.permanentlyDenied => permissionBlocked,
+      ScanPermissionProblem.approximate => preciseRequired,
       ScanPermissionProblem.denied || null => permissionRequired,
     };
   }
