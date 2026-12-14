@@ -164,7 +164,12 @@ class WifiScanService {
           unavailableCause: radio.encryptionCause,
           reportedBy: _platformName(connection),
         ),
-        detectEvilTwin(radio.scan, wifiInfo, sdkInt: connection.sdkInt),
+        detectEvilTwin(
+          radio.scan,
+          wifiInfo,
+          sdkInt: connection.sdkInt,
+          owePartners: connection.owePartners,
+        ),
         refinePortalWithOs(routed(portal.check), connection),
         annotateDnsWithPrivateDns(routed(dns), connection),
         adjustTlsForClockSkew(
@@ -815,6 +820,16 @@ class WifiScanService {
   /// beside an Enhanced Open radio it brought along: what counts is whether
   /// it belongs to the network this device joined.
   ///
+  /// A venue that mixes brands breaks that rule: its open and encrypted
+  /// halves share no prefix. [owePartners] holds what each radio's transition
+  /// element says its other half is (Android 11 and later). When an open and
+  /// an encrypted face name each other, the open one is the announced half
+  /// and the finding drops from critical to a warning. It is not cleared:
+  /// the element is unauthenticated, and whoever can forge the encrypted
+  /// radio's beacon can forge the announcement in it. A one-sided claim
+  /// changes nothing, because a clone can name the real radio but cannot
+  /// make the real radio name the clone.
+  ///
   /// Manufacturer prefixes that differ are reported but do not fail the
   /// check: a router plus an extender or mesh node of another brand does it
   /// too. Locally administered BSSIDs (guest networks, extra bands,
@@ -825,6 +840,7 @@ class WifiScanService {
     ApScanResult scan,
     WifiInfoModel info, {
     int? sdkInt,
+    Map<String, String> owePartners = const <String, String>{},
   }) {
     const name = 'Evil Twin';
 
@@ -951,6 +967,14 @@ class WifiScanService {
         radios.any((r) => r.face && sameInstallation(r.bssid, openBssid));
     final onFace = connected != null ? isOweFace(connected) : ownFace;
 
+    // Two radios whose transition elements name each other. One-sided claims
+    // do not count: a clone can point at the real radio, not the reverse.
+    bool announced(String a, String b) =>
+        owePartners[a] == b && owePartners[b] == a;
+    // One network by the prefix rule, or by mutual announcement.
+    bool sameOrAnnounced(String a, String b) =>
+        sameInstallation(a, b) || announced(a, b);
+
     // The open half of the Enhanced Open network this device joined, when it
     // joined the encrypted half. Pairing with any other Enhanced Open radio
     // is not enough: an attacker can put one on the air next to an open
@@ -966,8 +990,15 @@ class WifiScanService {
     // network. That covers the open faces of an Enhanced Open network too,
     // which broadcast the name by design while the encrypted face hides it.
     if (connectedHidden && named.isNotEmpty) {
+      // An open radio that the connected encrypted face names as its other
+      // half, and that names it back, is left to the open-mix rule below,
+      // which reports it as a warning.
       final clones = named
-          .where((ap) => !sameInstallation(ap.bssid, connected.bssid))
+          .where((ap) =>
+              !sameInstallation(ap.bssid, connected.bssid) &&
+              !(isOweFace(connected) &&
+                  isOpen(parseOf(ap).tier) &&
+                  announced(ap.bssid, connected.bssid)))
           .toList(growable: false);
       if (clones.isNotEmpty) {
         final openClone = clones.any((ap) => isOpen(parseOf(ap).tier));
@@ -999,6 +1030,19 @@ class WifiScanService {
         radios.any((other) =>
             isEncrypted(other.tier) &&
             !(other.face && sameInstallation(other.bssid, open.bssid))));
+
+    // The same rule with mutual announcements counted as one network. Where
+    // only this version is satisfied, the pair differs in manufacturer alone.
+    final openMixUnannounced = openMix &&
+        radios.any((open) =>
+            isOpen(open.tier) &&
+            !(onFace &&
+                ownBssid != null &&
+                sameOrAnnounced(open.bssid, ownBssid)) &&
+            radios.any((other) =>
+                isEncrypted(other.tier) &&
+                !(other.face && sameOrAnnounced(other.bssid, open.bssid))));
+    final announcedOnly = openMix && !openMixUnannounced;
 
     // PMF is compared only between radios where it means something and is
     // optional: open radios have none to downgrade, and the standard requires
@@ -1043,7 +1087,13 @@ class WifiScanService {
         : '${bssids.length} access points';
 
     final reasons = <String>[
-      if (openMix) 'one of them is open while another is encrypted',
+      if (openMixUnannounced)
+        'one of them is open while another is encrypted'
+      else if (announcedOnly)
+        'its open and its encrypted access point announce each other as the '
+            'two halves of one Enhanced Open network, but come from different '
+            'manufacturers. A venue that mixes router brands looks like this, '
+            'and so does a lookalike that forges the announcement'
       if (pmfDowngrade)
         'one requires management-frame protection while another does not offer '
             'it at all, which is how a deauthentication attack is set up — or '
@@ -1054,7 +1104,9 @@ class WifiScanService {
       return SecurityCheckModel.failed(
         kind: SecurityCheckKind.evilTwin,
         name: name,
-        severity: openMix ? FindingSeverity.critical : FindingSeverity.warning,
+        severity: openMixUnannounced
+            ? FindingSeverity.critical
+            : FindingSeverity.warning,
         detail: '"$ssid" is advertised by $howMany: $listing. Flagged '
             'because ${reasons.join('; and ')}.$missingConnected',
       );
