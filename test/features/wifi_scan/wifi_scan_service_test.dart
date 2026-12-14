@@ -2504,6 +2504,108 @@ void main() {
       });
     });
 
+    group('Enhanced Open halves of different manufacturers (#16)', () {
+      const open = 'de:ad:be:ef:00:03';
+      const owe = 'a4:2b:b0:00:00:02';
+      const mutual = <String, String>{open: owe, owe: open};
+
+      List<ApSnapshot> pair({String oweSsid = ''}) => <ApSnapshot>[
+            _ap(open, ssid: 'Cafe', caps: _oweTransitionOpen),
+            _ap(owe, ssid: oweSsid, caps: _oweTransitionOwe),
+          ];
+
+      test('halves that announce each other are a warning, not critical', () {
+        for (final joined in <String>[owe, open]) {
+          for (final oweSsid in <String>['', 'Cafe']) {
+            final check = service.detectEvilTwin(
+              _scan(pair(oweSsid: oweSsid)),
+              _on('Cafe', bssid: joined),
+              owePartners: mutual,
+            );
+            final why = 'joined $joined, encrypted half named "$oweSsid"';
+            expect(check.status, SecurityCheckStatus.failed, reason: why);
+            expect(check.severity, FindingSeverity.warning, reason: why);
+            expect(check.detail, contains('different manufacturers'),
+                reason: why);
+          }
+        }
+      });
+
+      test('without the announcements it stays critical, as before', () {
+        final check = service.detectEvilTwin(
+          _scan(pair()),
+          _on('Cafe', bssid: owe),
+        );
+        expect(check.severity, FindingSeverity.critical);
+      });
+
+      test('a one-sided claim changes nothing: a clone can name the real '
+          'radio, but the real radio does not name the clone', () {
+        for (final oneSided in <Map<String, String>>[
+          {open: owe},
+          {owe: open},
+          {open: owe, owe: 'a4:2b:b0:00:00:01'},
+        ]) {
+          final check = service.detectEvilTwin(
+            _scan(pair()),
+            _on('Cafe', bssid: owe),
+            owePartners: oneSided,
+          );
+          expect(check.severity, FindingSeverity.critical,
+              reason: '$oneSided');
+        }
+      });
+
+      test('a clone beside an announced pair is still critical, and named',
+          () {
+        const clone = '5e:11:22:33:44:55';
+        final check = service.detectEvilTwin(
+          _scan(<ApSnapshot>[
+            ...pair(),
+            _ap(clone, ssid: 'Cafe', caps: _open, level: -35),
+          ]),
+          _on('Cafe', bssid: owe),
+          owePartners: {...mutual, clone: owe},
+        );
+        expect(check.severity, FindingSeverity.critical);
+        expect(check.detail, contains(clone));
+      });
+
+      test('a pair that announces itself beside the WPA2 network this device '
+          'joined is still critical', () {
+        // Both radios may be the attacker's: their agreeing with each other
+        // says nothing about the network this device is on.
+        final check = service.detectEvilTwin(
+          _scan(<ApSnapshot>[
+            _ap('a4:2b:b0:00:00:09', ssid: 'Cafe'),
+            ...pair(oweSsid: 'Cafe'),
+          ]),
+          _on('Cafe', bssid: 'a4:2b:b0:00:00:09'),
+          owePartners: mutual,
+        );
+        expect(check.severity, FindingSeverity.critical);
+      });
+
+      test('halves of one manufacturer pass with or without announcements',
+          () {
+        const sameOpen = 'a4:2b:b0:00:00:01';
+        for (final partners in <Map<String, String>>[
+          const {},
+          {sameOpen: owe, owe: sameOpen},
+        ]) {
+          final check = service.detectEvilTwin(
+            _scan(<ApSnapshot>[
+              _ap(sameOpen, ssid: 'Cafe', caps: _oweTransitionOpen),
+              _ap(owe, ssid: '', caps: _oweTransitionOwe),
+            ]),
+            _on('Cafe', bssid: owe),
+            owePartners: partners,
+          );
+          expect(check.status, SecurityCheckStatus.passed);
+        }
+      });
+    });
+
     group('Enhanced Open faces need the same installation', () {
       test('a transition open face of another manufacturer is critical', () {
         final check = service.detectEvilTwin(

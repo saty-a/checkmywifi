@@ -33,6 +33,7 @@ class ConnectionSnapshot {
     this.locationAuthorization,
     this.preciseLocation,
     this.hotspotFetched,
+    this.owePartners = const <String, String>{},
     this.errors = const <String>[],
   }) : unavailableReason = null;
 
@@ -62,6 +63,7 @@ class ConnectionSnapshot {
         locationAuthorization = null,
         preciseLocation = null,
         hotspotFetched = null,
+        owePartners = const <String, String>{},
         errors = const <String>[],
         unavailableReason = reason;
 
@@ -91,6 +93,7 @@ class ConnectionSnapshot {
       locationAuthorization: _string(map['locationAuthorization']),
       preciseLocation: _bool(map['preciseLocation']),
       hotspotFetched: _bool(map['hotspotFetched']),
+      owePartners: _bssidPairs(map['oweTransitions']),
       errors: _strings(map['errors']),
     );
   }
@@ -162,6 +165,17 @@ class ConnectionSnapshot {
   /// Whether NEHotspotNetwork.fetchCurrent returned a network.
   final bool? hotspotFetched;
 
+  /// Android 11+: for each scanned access point that carries an OWE
+  /// Transition Mode element, the BSSID that element names as the other half
+  /// of its Enhanced Open network. Keys and values are lower-cased BSSIDs.
+  /// Empty when nothing was read, which is always the case on iOS and before
+  /// Android 11.
+  ///
+  /// The element is unauthenticated: any radio can broadcast one naming any
+  /// BSSID. The evil-twin check therefore only uses pairs that name each
+  /// other, and even those only soften a finding, never clear it.
+  final Map<String, String> owePartners;
+
   /// Non-fatal errors the native side hit, one line each.
   final List<String> errors;
 
@@ -186,6 +200,29 @@ class ConnectionSnapshot {
       };
 
   static bool? _bool(Object? v) => v is bool ? v : null;
+
+  static final RegExp _bssid = RegExp(r'^[0-9a-f]{2}(:[0-9a-f]{2}){5}$');
+
+  /// `[{bssid, partner}, …]` as a map. Entries that are not two well-formed,
+  /// different BSSIDs are dropped; a BSSID listed twice with two different
+  /// partners is dropped altogether, because neither claim can be preferred.
+  static Map<String, String> _bssidPairs(Object? v) {
+    if (v is! List) return const <String, String>{};
+    final out = <String, String>{};
+    final conflicting = <String>{};
+    for (final entry in v) {
+      if (entry is! Map) continue;
+      final own = _string(entry['bssid'])?.toLowerCase();
+      final partner = _string(entry['partner'])?.toLowerCase();
+      if (own == null || partner == null || own == partner) continue;
+      if (!_bssid.hasMatch(own) || !_bssid.hasMatch(partner)) continue;
+      final seen = out[own];
+      if (seen != null && seen != partner) conflicting.add(own);
+      out[own] = partner;
+    }
+    conflicting.forEach(out.remove);
+    return Map.unmodifiable(out);
+  }
 
   static List<String> _strings(Object? v) => v is List
       ? List.unmodifiable(v

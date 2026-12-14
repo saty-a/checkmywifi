@@ -196,8 +196,55 @@ class ConnectionReader(context: Context) {
             }
         }
 
+        readOweTransitions(wm, errors)?.let { out["oweTransitions"] = it }
+
         if (errors.isNotEmpty()) out["errors"] = errors
         return out
+    }
+
+    /**
+     * For each access point in the cached scan list that carries an OWE
+     * Transition Mode element, the BSSID the element names as the other half
+     * of its Enhanced Open network.
+     *
+     * The element is vendor-specific (ID 221) with the Wi-Fi Alliance OUI
+     * 50:6F:9A and type 0x1C, followed by the partner's BSSID, then its SSID.
+     * Information elements are readable from API 30. Without fine location
+     * the scan list is empty or the read throws; both leave this out, and the
+     * evil-twin check then works from manufacturer prefixes alone.
+     *
+     * NOT YET VERIFIED ON A DEVICE (issue #16).
+     */
+    @Suppress("DEPRECATION")
+    private fun readOweTransitions(
+        wm: WifiManager?,
+        errors: MutableList<String>,
+    ): List<Map<String, String>>? {
+        if (Build.VERSION.SDK_INT < 30 || wm == null) return null
+        return try {
+            val found = ArrayList<Map<String, String>>()
+            for (result in wm.scanResults ?: emptyList()) {
+                val own = result.BSSID?.lowercase() ?: continue
+                for (element in result.informationElements ?: emptyList()) {
+                    if (element.id != VENDOR_SPECIFIC_ELEMENT) continue
+                    // The buffer is shared and read-only: read from a copy.
+                    val buffer = element.bytes?.duplicate() ?: continue
+                    if (buffer.remaining() < OWE_TRANSITION_HEADER.size + 6) continue
+                    val body = ByteArray(OWE_TRANSITION_HEADER.size + 6)
+                    buffer.get(body)
+                    if (!OWE_TRANSITION_HEADER.indices.all { body[it] == OWE_TRANSITION_HEADER[it] }) {
+                        continue
+                    }
+                    val partner = body.drop(OWE_TRANSITION_HEADER.size)
+                        .joinToString(":") { "%02x".format(it.toInt() and 0xFF) }
+                    found += mapOf("bssid" to own, "partner" to partner)
+                }
+            }
+            found
+        } catch (e: Exception) {
+            errors += "owe transition elements: ${describe(e)}"
+            null
+        }
     }
 
     /**
@@ -377,5 +424,12 @@ class ConnectionReader(context: Context) {
 
         /** WifiInfo.INVALID_RSSI: no reading. */
         const val INVALID_RSSI = -127
+
+        /** Element ID of a vendor-specific information element. */
+        const val VENDOR_SPECIFIC_ELEMENT = 221
+
+        /** Wi-Fi Alliance OUI 50:6F:9A, then OUI type 0x1C: OWE Transition Mode. */
+        val OWE_TRANSITION_HEADER =
+            byteArrayOf(0x50, 0x6F, 0x9A.toByte(), 0x1C)
     }
 }

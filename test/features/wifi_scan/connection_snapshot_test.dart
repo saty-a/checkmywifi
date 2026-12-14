@@ -362,4 +362,55 @@ void main() {
       await expectLater(const ConnectionReader().releaseWifiBinding(), completes);
     });
   });
+
+  group('oweTransitions', () {
+    Map<String, String> parse(Object? value) =>
+        ConnectionSnapshot.fromMap({'oweTransitions': value}).owePartners;
+
+    test('pairs are read, lower-cased', () {
+      expect(
+        parse([
+          {'bssid': 'A4:2B:B0:00:00:02', 'partner': 'DE:AD:BE:EF:00:03'},
+          {'bssid': 'de:ad:be:ef:00:03', 'partner': 'a4:2b:b0:00:00:02'},
+        ]),
+        {
+          'a4:2b:b0:00:00:02': 'de:ad:be:ef:00:03',
+          'de:ad:be:ef:00:03': 'a4:2b:b0:00:00:02',
+        },
+      );
+    });
+
+    test('absent, malformed or self-naming entries give nothing', () {
+      for (final bad in <Object?>[
+        null,
+        'a4:2b:b0:00:00:02',
+        {'bssid': 'a4:2b:b0:00:00:02'},
+        ['a4:2b:b0:00:00:02'],
+        [
+          {'bssid': 'a4:2b:b0:00:00:02'},
+          {'bssid': 'a4:2b:b0:00:00:02', 'partner': 'not a bssid'},
+          {'bssid': 'a4:2b:b0:0:0:2', 'partner': 'de:ad:be:ef:00:03'},
+          {'bssid': 'a4:2b:b0:00:00:02', 'partner': 'a4:2b:b0:00:00:02'},
+          {'bssid': 7, 'partner': null},
+        ],
+      ]) {
+        expect(parse(bad), isEmpty, reason: '$bad');
+      }
+    });
+
+    test('a radio listed with two different partners is dropped', () {
+      expect(
+        parse([
+          {'bssid': 'a4:2b:b0:00:00:02', 'partner': 'de:ad:be:ef:00:03'},
+          {'bssid': 'a4:2b:b0:00:00:02', 'partner': 'de:ad:be:ef:00:04'},
+          {'bssid': 'de:ad:be:ef:00:03', 'partner': 'a4:2b:b0:00:00:02'},
+        ]),
+        {'de:ad:be:ef:00:03': 'a4:2b:b0:00:00:02'},
+      );
+    });
+
+    test('nothing read means no pairs', () {
+      expect(const ConnectionSnapshot.unavailable('x').owePartners, isEmpty);
+    });
+  });
 }
